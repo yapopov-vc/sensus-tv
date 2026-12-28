@@ -17,6 +17,7 @@ Rectangle {
     property string quality: ""
     property int maxHeight: 720
     property string carSource: ""
+    property string playerDetail: ""
     property string unitInfo: ""
     property string version: ""
     property string channelName: ""
@@ -76,6 +77,15 @@ Rectangle {
             InfoRow { label: "Канал"; value: page.channelName !== "" ? page.channelName : "—" }
             InfoRow { label: "Состояние"; value: page.playerState + (page.quality ? " \u00b7 " + page.quality : "") }
             InfoRow { label: "Макс. разрешение"; value: page.maxHeight + "p" }
+            Text {
+                width: parent.width
+                visible: page.playerDetail !== ""
+                wrapMode: Text.WordWrap
+                text: page.playerDetail
+                color: Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.sizeTiny
+            }
 
             SectionTitle { text: "Сборка" }
             InfoRow { label: "Версия"; value: page.version }

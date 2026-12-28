@@ -16,6 +16,7 @@ Rectangle {
     property string programme: ""
     property string hostState: "idle"           // from the host when there is no QML backend
     property string quality: ""
+    property bool covered: false               // a page lies over the area: the unit's native picture must not be drawn
     readonly property var backend: loader.item
     readonly property string state_: backend ? backend.playerState : hostState
     signal tapped()
@@ -48,11 +49,14 @@ Rectangle {
     }
     function report() {
         var p = mapToItem(null, 0, 0);
-        placed(Math.round(p.x), Math.round(p.y), Math.round(width), Math.round(height), pictureAllowed && visible);
+        placed(Math.round(p.x), Math.round(p.y), Math.round(width), Math.round(height), pictureAllowed && visible && !covered);
     }
     onWidthChanged: report()
     onHeightChanged: report()
     onPictureAllowedChanged: report()
+    onCoveredChanged: report()
+    onXChanged: report()
+    onYChanged: report()
     onVisibleChanged: report()
 
     Loader {

@@ -41,6 +41,7 @@ Item {
     property string addPageUrl: "https://yapopov-vc.github.io/sensus-tv/add/"
     property string carSource: "предпросмотр"  // where the car signal comes from, for diagnostics
     property string unitInfo: ""             // which head unit, for diagnostics
+    property string playerDetail: ""         // what the unit's player does, for diagnostics
 
     // ---- told to the host ------------------------------------------------------------------
     signal wantsFullScreen()
@@ -527,6 +528,7 @@ Item {
             programme: root.current ? root.current.now : ""
             hostState: root.playerState
             quality: root.quality
+            covered: root.page !== ""
             onTapped: if (root.full && root.pictureAllowed) root.videoOnly = !root.videoOnly
             onWantsPlay: root.wantsPlay(url)
             onWantsStop: root.wantsStop()
@@ -563,6 +565,7 @@ Item {
             paused: video.state_ === "paused"
             favorite: root.current ? root.current.favorite : false
             compact: !root.full
+            testBadge: root.testOverride
             onPrevious: root.step(-1)
             onNext: root.step(1)
             onPlayPause: video.togglePause()
@@ -702,6 +705,7 @@ Item {
             quality: root.quality
             maxHeight: root.maxHeight
             carSource: root.carSource
+            playerDetail: root.playerDetail
             unitInfo: root.unitInfo
             version: root.version
             channelName: root.current ? root.current.name : ""

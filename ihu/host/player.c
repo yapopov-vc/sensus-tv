@@ -1,0 +1,349 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * player.c - live HLS on the unit: the playlist over HTTPS (http.c), its segments into the transport-stream reader (ts.c), H.264 to
+ * the unit's decoder (video.c), AAC through aac.c into the car's sound (sound.c), and the sound as the clock the pictures follow.
+ *
+ *   playlist -> segments -> ts.c -+-> video.c (only while the page shows the picture) -> picture.c
+ *                                 +-> aac.c -> sound.c -> waveOut
+ *
+ * One thread does all the fetching; it waits whenever the decoder's queue or the sound's ring is full, so the stream is read
+ * no faster than it is played. A live stream is begun three segments before its end. */
+#include "unit.h"
+#include "player.h"
+#include "media.h"
+#include "aac.h"
+#include "http.h"
+
+enum { URL_MOST = 1024, PLAYLIST_MOST = 512 * 1024, SEGMENTS = 128, READ = 16384, DEFAULT_HEIGHT = 720 };
+
+volatile int player_state;
+static lock lk;
+static char want_url[URL_MOST], trouble[160];
+static volatile int want_seq, stop_now, picture_on, play_count, paused;
+static HANDLE wake;
+
+/* what a session has */
+static ts demux;
+static u8 *video_buf, *audio_buf, *read_buf;
+static aac *dec;
+static int video_on, any_video, sound_asked;
+static u32 first_ms, first_tick, audio_ms, audio_part, aac_bad, segments_read, bytes_read;
+
+static int stopped(int seq) { return stop_now || seq != want_seq; }
+static void set_trouble(const char *t) { lock_in(&lk); str_copy(trouble, sizeof trouble, t); lock_out(&lk); }
+
+/* ---- addresses ---- */
+typedef struct { server s; char path[URL_MOST]; } where;
+static int split(const char *url, where *w)
+{
+  char origin[200];
+  int n = 0;
+  const char *p = url;
+  if (!str_find(p, "https://")) p += 8; else if (!str_find(p, "http://")) p += 7; else return 0;
+  const char *end = p;
+  while (*end && *end != '/' && *end != '?') end++;
+  if (end == p || end - url >= (int)sizeof origin) return 0;
+  for (const char *c = url; c < end; c++) origin[n++] = *c;
+  origin[n] = 0;
+  if (!server_parse(&w->s, origin)) return 0;
+  if (*end == '?') fmt(w->path, sizeof w->path, "/%s", end); else str_copy(w->path, sizeof w->path, *end ? end : "/");
+  return 1;
+}
+static void resolve(const char *base, const char *ref, char *out, int cap)       /* a playlist's line against the playlist's address */
+{
+  if (!str_find(ref, "http://") || !str_find(ref, "https://")) { str_copy(out, cap, ref); return; }
+  int scheme = str_find(base, "://"), n = 0;
+  if (scheme < 0) { str_copy(out, cap, ref); return; }
+  if (ref[0] == '/' && ref[1] == '/') { for (; n < scheme + 1 && n < cap - 1; n++) out[n] = base[n]; str_copy(out + n, cap - n, ref); return; }
+  int host_end = scheme + 3;
+  while (base[host_end] && base[host_end] != '/' && base[host_end] != '?') host_end++;
+  int dir_end = host_end;
+  if (ref[0] != '/') for (int i = host_end; base[i] && base[i] != '?'; i++) if (base[i] == '/') dir_end = i + 1;
+  if (ref[0] != '/' && dir_end == host_end) { for (; n < host_end && n < cap - 2; n++) out[n] = base[n]; out[n++] = '/'; }
+  else for (; n < (ref[0] == '/' ? host_end : dir_end) && n < cap - 1; n++) out[n] = base[n];
+  str_copy(out + n, cap - n, ref);
+}
+
+/* ---- playlists ---- */
+static const char *next_line(const char *p, char *line, int cap)               /* 0 at the end */
+{
+  int n = 0;
+  if (!*p) return 0;
+  while (*p && *p != '\n' && *p != '\r') { if (n < cap - 1) line[n++] = *p; p++; }
+  while (*p == '\r' || *p == '\n') p++;
+  while (n && (line[n - 1] == ' ' || line[n - 1] == '\t')) n--;
+  line[n] = 0;
+  return p;
+}
+static int attr_int(const char *l, const char *key)
+{
+  int at = str_find(l, key);
+  return at < 0 ? 0 : str_int(l + at + (int)strlen(key), 0);
+}
+
+/* the variant for the decoder: H.264, at most DEFAULT_HEIGHT high, the highest and then the largest; else the smallest H.264 one */
+static int choose(const char *text, const char *base, char *out, int cap)
+{
+  char line[URL_MOST];
+  int best_h = -1, best_bw = 0, least_h = 1 << 30, have = 0, h = 0, bw = 0, h264 = 0, next = 0;
+  char best[URL_MOST] = "", least[URL_MOST] = "";
+  for (const char *p = text; (p = next_line(p, line, sizeof line)) != 0; ) {
+    if (!str_find(line, "#EXT-X-STREAM-INF:")) {
+      int r = str_find(line, "RESOLUTION="), c = str_find(line, "CODECS=");
+      h = 0;
+      if (r >= 0) { const char *x = line + r + 11; while (*x >= '0' && *x <= '9') x++; if (*x == 'x') h = str_int(x + 1, 0); }
+      bw = attr_int(line, "BANDWIDTH=");
+      h264 = c < 0 || str_find(line + c, "avc1") >= 0;
+      next = 1;
+      continue;
+    }
+    if (!next || !line[0] || line[0] == '#') continue;
+    next = 0;
+    if (!h264) continue;
+    have = 1;
+    if (h <= DEFAULT_HEIGHT && (h > best_h || (h == best_h && bw > best_bw))) { best_h = h; best_bw = bw; str_copy(best, sizeof best, line); }
+    if (h < least_h) { least_h = h; str_copy(least, sizeof least, line); }
+  }
+  if (!have) return 0;
+  resolve(base, best[0] ? best : least, out, cap);
+  LOG("[player] variant %dp, %d bit/s", best[0] ? best_h : least_h, best[0] ? best_bw : 0);
+  return 1;
+}
+
+typedef struct { u32 seq; u32 ms; int at, discontinuity; } segment;
+typedef struct { segment s[SEGMENTS]; int n, ended; u32 target_ms; } media_list;
+static void read_media(char *text, media_list *m)      /* the segments' addresses stay in text, each ended with a 0 */
+{
+  u32 seq = 0, ms = 0;
+  int disc = 0;
+  m->n = 0; m->ended = 0; m->target_ms = 6000;
+  for (char *p = text; *p; ) {
+    char *start = p;
+    while (*p && *p != '\n' && *p != '\r') p++;
+    char *end = p;
+    while (*p == '\r' || *p == '\n') *p++ = 0;
+    *end = 0;
+    while (*start == ' ') start++;
+    if (!*start) continue;
+    if (!str_find(start, "#EXT-X-MEDIA-SEQUENCE:")) seq = (u32)str_int(start + 22, 0);
+    else if (!str_find(start, "#EXT-X-TARGETDURATION:")) m->target_ms = (u32)str_int(start + 22, 6) * 1000u;
+    else if (!str_find(start, "#EXTINF:")) ms = (u32)str_int(start + 8, 0) * 1000u;
+    else if (!str_find(start, "#EXT-X-DISCONTINUITY") && str_find(start, "#EXT-X-DISCONTINUITY-") < 0) disc = 1;
+    else if (!str_find(start, "#EXT-X-ENDLIST")) m->ended = 1;
+    else if (start[0] != '#') {
+      if (m->n == SEGMENTS) { for (int i = 1; i < SEGMENTS; i++) m->s[i - 1] = m->s[i]; m->n--; }
+      m->s[m->n].seq = seq++; m->s[m->n].ms = ms; m->s[m->n].at = (int)(start - text); m->s[m->n].discontinuity = disc;
+      m->n++;
+      disc = 0;
+    }
+  }
+}
+
+static char *fetch(http *h, const char *url, u32 *n, int *status)
+{
+  where w;
+  if (!split(url, &w)) { set_trouble("адрес потока не читается"); return 0; }
+  char *t = (char *)http_all(h, &w.s, "GET", w.path, "", 0, PLAYLIST_MOST, n, status);
+  if (!t) set_trouble(http_error(h));
+  return t;
+}
+
+/* ---- the stream's parts ---- */
+static int has_key(const u8 *p, u32 n)
+{
+  for (u32 i = 0; i + 3 < n; i++) if (!p[i] && !p[i + 1] && p[i + 2] == 1) { int k = p[i + 3] & 31; if (k == 5 || k == 7) return 1; }
+  return 0;
+}
+static int session_seq;
+static void got_video(void *ctx, const u8 *p, u32 n, u32 ms)
+{
+  (void)ctx;
+  if (!any_video) { any_video = 1; first_ms = ms; first_tick = GetTickCount(); }
+  if (!picture_on) { if (video_on) { video_stop(); video_on = 0; LOG("[player] the picture is not shown: the decoder is let go"); } return; }
+  if (!video_on) {
+    int w = 0, h = 0;
+    if (!h264_size(p, n, &w, &h)) return;              /* until a picture with its sizes, which can be begun at */
+    video_start(w, h);
+    video_on = 1;
+  }
+  while (!video_push(p, n, ms, has_key(p, n))) { if (stopped(session_seq)) return; Sleep(5); }
+}
+static void got_pairs(void *ctx, const short *pairs, int frames)
+{
+  (void)ctx;
+  /* the ring is emptied only while the car's sound is ours; else the sound is let go and the pictures go by the clock */
+  while (!sound_put(pairs, frames, 2, 48000, audio_ms)) {
+    if (stopped(session_seq) || sound_state == SOUND_REFUSED || sound_state == SOUND_TAKEN || (sound_asked && sound_state == SOUND_IDLE)) { sound_flush(); break; }
+    Sleep(10);
+  }
+  audio_part += (u32)frames * 1000u;                   /* 1024 pairs at 48 kHz are 21.33 ms */
+  audio_ms += audio_part / 48000u;
+  audio_part %= 48000u;
+  if (!sound_asked && sound_waiting() > 500) { sound_asked = 1; sound_play(1); }
+}
+static void got_audio(void *ctx, const u8 *p, u32 n, u32 ms)
+{
+  (void)ctx;
+  if (!demux.audio_aac) return;                        /* MPEG audio: not on a broadcaster's stream */
+  int off = (int)(ms - audio_ms);
+  if (off > 200 || off < -200) { audio_ms = ms; audio_part = 0; }
+  aac_bad += (u32)aac_push(dec, p, n, got_pairs, 0);
+}
+
+static void begin(void)
+{
+  ts_start(&demux, video_buf, audio_buf, got_video, got_audio, 0);
+  aac_reset(dec);
+  video_on = any_video = sound_asked = 0;
+  audio_ms = audio_part = aac_bad = segments_read = bytes_read = 0;
+}
+static void end(void)
+{
+  if (video_on) video_stop();
+  video_on = 0;
+  sound_play(0);
+  sound_flush();
+  sound_asked = 0;
+}
+
+static int read_segment(http *h, const char *url, int seq)
+{
+  where w;
+  if (!split(url, &w)) return 0;
+  int status = http_ask(h, &w.s, "GET", w.path, "", 0);
+  if (status != 200) { http_close(h); if (status > 0) { char t[64]; fmt(t, sizeof t, "сервер ответил %d", status); set_trouble(t); } else set_trouble(http_error(h)); return 0; }
+  for (;;) {
+    int r = http_read(h, read_buf, READ, 15000);
+    if (r == 0) break;
+    if (r < 0 || stopped(seq)) { http_close(h); return 0; }
+    bytes_read += (u32)r;
+    ts_push(&demux, read_buf, (u32)r);
+  }
+  ts_end(&demux);
+  http_done(h);
+  segments_read++;
+  return 1;
+}
+
+static void session(int seq, const char *url)
+{
+  static http *h;
+  static char media_url[URL_MOST], seg_url[URL_MOST];
+  static media_list m;
+  u32 n = 0, next = 0, quiet = GetTickCount();
+  int status = 0, started = 0, failures = 0;
+  if (!h && !(h = http_new(&stop_now))) return;
+  session_seq = seq;
+  player_state = PLAYER_LOADING;
+  set_trouble("");
+  begin();
+  char *text = fetch(h, url, &n, &status);
+  if (!text) { player_state = PLAYER_ERROR; LOG("[player] the playlist does not come: %d", status); return; }
+  if (str_find(text, "#EXT-X-STREAM-INF") >= 0) {
+    if (!choose(text, url, media_url, sizeof media_url)) { os_free(text); set_trouble("в потоке нет H.264"); player_state = PLAYER_ERROR; return; }
+    os_free(text);
+    text = 0;
+  } else str_copy(media_url, sizeof media_url, url);
+  while (!stopped(seq)) {
+    if (!text) text = fetch(h, media_url, &n, &status);
+    if (!text) {
+      if (++failures >= 3) player_state = PLAYER_ERROR;
+      for (int i = 0; i < 20 && !stopped(seq); i++) Sleep(100);
+      continue;
+    }
+    read_media(text, &m);
+    if (!m.n) { os_free(text); text = 0; set_trouble("в плейлисте нет сегментов"); player_state = PLAYER_ERROR; Sleep(2000); continue; }
+    if (!started) { started = 1; next = m.n > 3 && !m.ended ? m.s[m.n - 3].seq : m.s[0].seq; LOG("[player] %d segments of %u ms, from number %u", m.n, m.target_ms, next); }
+    int got = 0;
+    for (int i = 0; i < m.n && !stopped(seq); i++) {
+      if ((int)(m.s[i].seq - next) < 0) continue;
+      if (m.s[i].discontinuity && segments_read) { LOG("[player] a break in the stream"); end(); begin(); }
+      resolve(media_url, text + m.s[i].at, seg_url, sizeof seg_url);
+      if (!read_segment(h, seg_url, seq)) { failures++; break; }
+      next = m.s[i].seq + 1; got = 1; failures = 0; quiet = GetTickCount();
+      if (player_state != PLAYER_PLAYING) { player_state = PLAYER_PLAYING; set_trouble(""); }
+      if (segments_read == 1 || segments_read % 50 == 0) LOG("[player] %u segments, %u kB; AAC frames broken %u", segments_read, bytes_read >> 10, aac_bad);
+    }
+    os_free(text);
+    text = 0;
+    if (m.ended && !got) { LOG("[player] the stream has ended"); player_state = PLAYER_IDLE; break; }
+    if (failures >= 3 || GetTickCount() - quiet > 4 * m.target_ms + 10000) { player_state = PLAYER_ERROR; if (!trouble[0]) set_trouble("поток прервался"); }
+    u32 wait = got ? m.target_ms / 2 : 1000;
+    for (u32 t = GetTickCount(); GetTickCount() - t < wait && !stopped(seq); ) Sleep(50);
+  }
+  if (text) os_free(text);
+  end();
+}
+
+static DWORD player_thread(void *unused)
+{
+  static char url[URL_MOST];
+  int seen = -1;
+  (void)unused;
+  touch_stack(20);                                     /* BearSSL's arithmetic has large frames */
+  for (;;) {
+    WaitForSingleObject(wake, 200);
+    if (want_seq == seen) continue;
+    lock_in(&lk); seen = want_seq; str_copy(url, sizeof url, want_url); stop_now = 0; lock_out(&lk);
+    if (!url[0]) { player_state = paused ? PLAYER_PAUSED : PLAYER_IDLE; continue; }
+    LOG("[player] a channel, %u characters of address", (u32)strlen(url));
+    session(seen, url);
+    if (want_seq == seen && player_state == PLAYER_LOADING) player_state = PLAYER_ERROR;
+  }
+  return 0;
+}
+
+void player_start(void)
+{
+  lock_init(&lk);
+  wake = CreateEventW(0, 0, 0, 0);
+  video_buf = os_alloc(TS_VIDEO_MOST);
+  audio_buf = os_alloc(TS_AUDIO_MOST);
+  read_buf = os_alloc(READ);
+  dec = os_alloc(aac_size());
+  if (!video_buf || !audio_buf || !read_buf || !dec) { LOGE("[player] no memory for the player"); return; }
+  aac_init(dec);
+  thread_start("player", player_thread, 0, 256 * 1024, 248);
+}
+
+static void want(const char *url)
+{
+  lock_in(&lk);
+  paused = 0;
+  str_copy(want_url, sizeof want_url, url);
+  stop_now = 1;
+  want_seq++;
+  lock_out(&lk);
+  SetEvent(wake);
+}
+void player_play(const char *url)
+{
+  static int sound_ready;
+  if (!sound_ready) { sound_ready = 1; sound_start(); }     /* the car's sound is asked about only once something plays */
+  if (video_state == VIDEO_HELD && play_count++ > 0) video_dare();     /* the first, at the app's start, leaves a held decoder alone */
+  if (!play_count) play_count = 1;
+  want(url);
+}
+void player_stop(void) { want(""); }
+void player_pause(int paused_now)
+{
+  static char kept[URL_MOST];
+  if (paused_now) { lock_in(&lk); str_copy(kept, sizeof kept, want_url); lock_out(&lk); want(""); paused = 1; }
+  else if (kept[0]) want(kept);
+}
+void player_picture(int on) { picture_on = on; }
+
+u32 player_clock(void)
+{
+  if (sound_state == SOUND_ON) return sound_ms();
+  return any_video ? first_ms + (GetTickCount() - first_tick) - 800 : 0;      /* no sound: the pictures go by the clock, a little behind */
+}
+int player_frames(void) { return picture_on && video_on && video_due(player_clock()); }
+const char *player_trouble(void) { return trouble; }
+void player_detail(char *out, int cap)
+{
+  u32 shown = 0, skipped = 0;
+  video_counts(&shown, &skipped);
+  const char *v = !picture_on ? "не показывается" : video_state == VIDEO_HELD ? "декодер не тронут после сбоя" : video_state == VIDEO_BROKEN ? "декодер не работает" : video_on ? "декодер работает" : "ждёт";
+  const char *s = sound_state == SOUND_ON ? "играет" : sound_state == SOUND_REFUSED ? "машина не дала звук" : sound_state == SOUND_TAKEN ? "звук забран" : sound_state == SOUND_ASKING ? "запрошен" : "нет";
+  fmt(out, cap, "видео: %s, кадров %u (пропущено %u); звук: %s; сегментов %u", v, shown, skipped, s, segments_read);
+}

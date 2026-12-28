@@ -8,6 +8,7 @@ kit/sim/ihu_app.py has the helpers and says what this cannot show: whether a car
 the QML, or how the car's signal behaves for each "Video allowed" setting."""
 import faulthandler
 import json
+import re
 import os
 import shutil
 import sys
@@ -79,12 +80,136 @@ def usb():
                       '[usb] read 439 characters', '[usb] cannot read a file: ошибка 2'], ['notes.txt'])     # 466 bytes of UTF-8
 
 
-def absent():
-    """what this build does not have says so, to the log and to the page"""
-    return scene('absent', '--state 0.3,4 --signal 1,wantsFetch,3,https://live.smotrim.ru/a.m3u8 --signal 1.2,wantsPlay,https://live.smotrim.ru/a.m3u8 '
-                     '--signal 1.4,wantsRelay,https://ppng.io,https://yapopov-vc.github.io/sensus-tv/add/ --signal 1.6,videoPlace,10,56,748,421,1 --exit-after 3',
-                     ['[net] not in this build', 'в этой тестовой сборке нет сети', '[player] asked to play', 'playerState noplayer',
-                      '[relay] not in this build', '[video] place 10,56 748x421, picture 1'])
+# ---- the network, against a server of our own: HTTPS on localhost:443 with a certificate authority made for the run ----
+STREAM = Path(__file__).resolve().parent / 'stream'
+SERVER = {}
+
+
+def server():
+    """starts once; None if port 443 cannot be had (it needs root, as in CI)"""
+    if 'up' in SERVER: return SERVER['up']
+    import datetime
+    import http.server
+    import ssl
+    import tempfile
+    import threading
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+    now = datetime.datetime.now(datetime.timezone.utc)
+    ca_key, key = ec.generate_private_key(ec.SECP256R1()), ec.generate_private_key(ec.SECP256R1())
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'Sensus TV test CA')])
+    ca = (x509.CertificateBuilder().subject_name(ca_name).issuer_name(ca_name).public_key(ca_key.public_key()).serial_number(1)
+          .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=2))
+          .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True).sign(ca_key, hashes.SHA256()))
+    cert = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'localhost')])).issuer_name(ca_name)
+            .public_key(key.public_key()).serial_number(2).not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=2))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName('localhost')]), critical=False).sign(ca_key, hashes.SHA256()))
+    d = Path(tempfile.mkdtemp())
+    (d / 'cert.pem').write_bytes(cert.public_bytes(serialization.Encoding.PEM) + ca.public_bytes(serialization.Encoding.PEM))
+    (d / 'key.pem').write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    relay = {'body': None, 'ready': threading.Event()}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+        def log_message(self, *a): pass
+        def send(self, code, body, kind='application/octet-stream'):
+            self.send_response(code); self.send_header('Content-Type', kind); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+        def do_GET(self):
+            if self.path.startswith('/stream/') and (STREAM / self.path[8:]).is_file(): return self.send(200, (STREAM / self.path[8:]).read_bytes())
+            if self.path.startswith('/sensus-tv-'):
+                if not relay['ready'].wait(60): return self.send(504, b'')
+                return self.send(200, relay['body'])
+            self.send(404, b'')
+
+    try: httpd = http.server.ThreadingHTTPServer(('127.0.0.1', 443), Handler)
+    except PermissionError:
+        SERVER['up'] = None
+        return None
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(d / 'cert.pem', d / 'key.pem')
+    httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    SERVER.update(up=True, ca=ca.public_bytes(serialization.Encoding.PEM), relay=relay)
+    return True
+
+
+def trusting(root):
+    """the package and a stick, and the run's certificate authority among those the app knows"""
+    installed(root)
+    certs = root / f'HDD3/Qt/0x{app.id:08X}/app/qml/certs/cacert.pem'
+    if SERVER.get('ca') and SERVER['ca'] not in certs.read_bytes(): certs.write_bytes(certs.read_bytes() + b'\n' + SERVER['ca'])
+
+
+# what the simulator lacks: the unit's video decoder, and two calls of the car's sound that the app uses only when there
+NO_STAND_IN = ('libomxr_core.dll stand-in has no', 'has no ?GetAudioPriority@', 'has no ?RequestSetMuteStatus@')
+
+
+def net_scene(name, args, want, never=()):
+    if not server(): return ['port 443 is not free to us here (it needs root, as in CI)']
+    bad = scene(name, args, want, never, before=trusting)
+    log = (app.out / name / 'log.txt').read_text()
+    others = [ln for ln in log.splitlines() if re.search('PROBLEM|ERROR|panick', ln) and not any(k in ln for k in NO_STAND_IN)]
+    return [b for b in bad if not any(k in b for k in NO_STAND_IN) and not (b == 'exit code 1' and not others)]
+
+
+def player():
+    """an HLS master over HTTPS: the variant, the segments into the decoder's queue (no decoder in the simulator), AAC into waveOut"""
+    return net_scene('player', '--state 0.3,4 --signal 1,videoPlace,10,56,748,421,1 --signal 1.2,wantsPlay,https://localhost/stream/master.m3u8 --exit-after 25',
+                     ['sim: a rule for one program', '[net] leave for TCP to port 443: 0', 'sim: the way to localhost is asked for',
+                      'certificate checked', '[player] variant 180p', '[player] 3 segments', '[video] a stream of 320x180',
+                      '[sound] waveOutOpen, device 44, 48000 Hz: 0', 'playerState playing', '[player] the stream has ended'],
+                     ['AAC frames broken 1', 'TLS failed'])
+
+
+def no_picture():
+    """while the page shows no picture (driving without the override), nothing goes to the decoder; the sound plays"""
+    return net_scene('no-picture', '--state 0.3,4 --signal 1,videoPlace,10,56,748,421,0 --signal 1.2,wantsPlay,https://localhost/stream/media.m3u8 --exit-after 20',
+                     ['[video] place 10,56 748x421, picture 0', '[sound] waveOutOpen', '[player] the stream has ended'], ['[video] a stream of'])
+
+
+def fetch():
+    """the page's own requests: a playlist by its address, and one that is not there (the two may finish in either order)"""
+    bad = net_scene('fetch', '--state 0.3,4 --signal 1,wantsFetch,4,https://localhost/stream/media.m3u8 --signal 1.5,wantsFetch,5,https://localhost/stream/missing.m3u8 --exit-after 8',
+                    ['[net] the page\'s request: 200, 191 bytes', 'main.qml gets fetched {"id":4,"status":200', '#EXT-X-ENDLIST'])
+    log = (app.out / 'fetch' / 'log.txt').read_text()
+    return bad + ['the missing one is not told as 404'] * ('main.qml gets fetched {"id":5,"status":404' not in log)
+
+
+def relay():
+    """a playlist from the phone: the link for the QR code, the relay, AES-256-GCM, the payload to the page"""
+    import base64
+    import re
+    import subprocess
+    import time
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    if not server(): return ['port 443 is not free to us here (it needs root, as in CI)']
+    root = app.out / 'relay' / 'root'
+    app.data('relay').mkdir(parents=True, exist_ok=True)
+    trusting(root)
+    sim = Path(os.environ.get('KIT') or KIT) / 'sim' / 'ihu-tile-sim.py'
+    p = subprocess.Popen([str(sim), str(app.exe), '--id', hex(app.id), '--root', str(root), '--state', '0.3,4',
+                          '--signal', '1,wantsRelay,https://localhost,https://yapopov-vc.github.io/sensus-tv/add/', '--exit-after', '25'],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    log, sent = '', False
+    payload = '{"v":1,"kind":"m3u-url","name":"С телефона","url":"https://localhost/stream/media.m3u8"}'
+    for line in p.stdout:
+        log += line
+        m = re.search(r'"link":"[^"#]*#(sensus-tv-[a-z0-9]+)\.([A-Za-z0-9_-]+)[".]', line)
+        if m and not sent:
+            key = base64.urlsafe_b64decode(m[2] + '=' * (-len(m[2]) % 4))
+            iv = os.urandom(12)
+            SERVER['relay']['body'] = iv + AESGCM(key).encrypt(iv, payload.encode(), None)
+            SERVER['relay']['ready'].set()
+            sent = True
+    p.wait()
+    (app.out / 'relay' / 'log.txt').write_text(log)
+    bad = [] if sent else ['no link for the QR code']
+    for t in ('[relay] waiting on a new channel', '[relay] received', '"state":"received"', 'С телефона'):
+        if t not in log: bad.append(f'no {t!r} in the log')
+    return bad + [ln for ln in log.splitlines() if 'PROBLEM' in ln and not any(k in ln for k in NO_STAND_IN)]
 
 
 def page():
@@ -124,7 +249,9 @@ def page():
     return p.result()
 
 
-results = app.together({'car': car, 'car-30': car_30, 'kept': kept, 'usb': usb, 'absent': absent})
+results = app.together({'car': car, 'car-30': car_30, 'kept': kept, 'usb': usb})
+server()
+results.update(app.together({'player': player, 'no-picture': no_picture, 'fetch': fetch, 'relay': relay}))
 results.update(app.usual())
 if not app.only or 'page' in app.only: results['page'] = page()     # last and here: Qt wants the first thread
 app.report(results)

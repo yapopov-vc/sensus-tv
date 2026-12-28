@@ -123,21 +123,31 @@ The test override and diagnostics are in the app itself: Settings tab, long pres
 ## Head-unit test build
 
 `ihu/` is Sensus TV as a [sensus-kit](https://github.com/AYastrebov/sensus-kit) app (kit pinned as the submodule
-`ihu/kit`): the same QML page, the kit's view program, and `ihu/host/` for the car signal (`QVICIFHUInfo`), the saved
-state, USB sticks and the log. **It has no player and no network yet**: the page says so where the video would be.
-It is for a first try in a car: installing, the screen, the car's motion signal and the diagnostics.
+`ihu/kit`): the same QML page and the kit's view program, with `ihu/host/` for the rest:
+
+- the car's motion signal (`QVICIFHUInfo`), the saved state, USB sticks and the log;
+- the player: live HLS over HTTPS (BearSSL), MPEG-TS, H.264 to the unit's hardware decoder (OMX,
+  `libomxr_core.dll`, IHU 3.2) drawn into the video area with OpenGL ES, AAC-LC 48 kHz through the car's sound
+  (`waveOut`), the decoder guard against restarts. H.264 goes to the decoder only while the page shows the picture;
+  the sound plays on;
+- the network: the unit's firewall rule and the `QVICIFStreamCore` registration, one host at a time; the page's
+  requests (playlist by URL) and the phone relay (QR, AES-256-GCM).
+
+The decoder, sound, firewall, permit, HTTP and TS code is ported from Senstream and Android Auto+ (GPL-3.0):
+[ihu/THIRD-PARTY.md](ihu/THIRD-PARTY.md).
 
 ```sh
 git submodule update --init
 sudo apt-get install clang lld llvm make     # and uv: https://docs.astral.sh/uv/
 make -C ihu/kit/OpenIHU/sdk libs
-make -C ihu test                             # the program in the kit's simulator, the page in Qt 6
+sudo make -C ihu test                        # the program in the kit's simulator (port 443 for the network tests), the page in Qt 6
 make -C ihu vbf                              # ihu/build/car/SensusTV_v<version>.vbf
 ```
 
-The VBF is a deployment VBF (`tools/vbf/deploy-vbf.py`, from Senstream and Android Auto+, GPL-3.0) and is meant
-for Homebrew's **Repositories → Install from USB**. How to install and what to check: [docs/ihu-test-checklist.md](docs/ihu-test-checklist.md)
-(Russian). PackageID `0x9E`. A tag `v*-test*` makes a GitHub pre-release with the VBF.
+The simulator runs the real ARM program against stand-ins; it has no video decoder, so the picture itself is only
+shown in a car. The VBF is meant for Homebrew's **Repositories → Install from USB**. How to install and what to
+check: [docs/ihu-test-checklist.md](docs/ihu-test-checklist.md) (Russian). PackageID `0x9E`. A tag `v*-test*` makes a
+GitHub pre-release with the VBF.
 
 ## Layout
 
@@ -171,9 +181,9 @@ because the unit's Qt has no moc. `placeX/Y/Width/Height`, `banner` and `full` m
 
 ## What still needs the car
 
-- **Player and network on the unit** (the sensus-kit host, car signal and diagnostics are in `ihu/`): OMX H.264
-  decoding, AAC/MP3 sound via `waveOut`, the decoder guard against reboots, an HLS client over HTTPS with the
-  unit's firewall permits. Planned to reuse Senstream / Android Auto+ code
+- **The player in a car** (built in `ihu/`, tested in the simulator without a decoder): whether the unit's OMX decoder
+  takes these broadcast streams (720p and 1080p High profile, 50 fps from DW), the picture drawn over the page,
+  sound through `waveOut`, the decoder guard. Ported from Senstream / Android Auto+ code
   (GPL-3.0) with attribution.
 - **Car signal**: how `QVICIFHUInfo` behaves with "Video allowed" = Always / Speed dependent / Never;
   whether a report arrives at all when nothing changes.
