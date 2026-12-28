@@ -241,7 +241,7 @@ static void begin(void)
   audio_ms = audio_part = aac_bad = segments_read = segments_begun = bytes_read = 0;
   last_http = playlist_ok = 0;
   video_pushed = audio_frames = video_drops = 0;
-  segment_ms = shown_window = shown_mark = shown_rate = 0;
+  segment_ms = shown_window = shown_rate = 0;
   shown_tick = GetTickCount();
   decoder_w = decoder_h = 0;
   set_step("старт");
