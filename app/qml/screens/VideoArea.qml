@@ -116,9 +116,13 @@ Rectangle {
 
     Text {
         anchors.centerIn: parent
-        visible: area.pictureAllowed && (area.state_ === "loading" || area.state_ === "error" || area.state_ === "idle")
-        text: area.state_ === "loading" ? "Подключаюсь\u2026" : area.state_ === "error" ? "Канал недоступен" : "Выберите канал"
-        color: area.state_ === "error" ? Theme.bad : Theme.textDim
+        visible: area.pictureAllowed && (area.state_ === "loading" || area.state_ === "error" || area.state_ === "idle" || area.state_ === "noplayer")
+        width: parent.width - 2 * Theme.pad
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.WordWrap
+        text: area.state_ === "loading" ? "Подключаюсь\u2026" : area.state_ === "error" ? "Канал недоступен" :
+              area.state_ === "noplayer" ? "Видео здесь будет показываться.\nПлеера в этой тестовой сборке ещё нет." : "Выберите канал"
+        color: area.state_ === "error" ? Theme.bad : area.state_ === "noplayer" ? Theme.good : Theme.textDim
         font.family: Theme.font
         font.pixelSize: Theme.sizeBody
     }

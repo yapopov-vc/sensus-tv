@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+  <rect x="16" y="16" width="480" height="480" rx="96" fill="#1a2a3c"/>
+  <rect x="88" y="132" width="336" height="216" rx="28" fill="none" stroke="#f2f2f2" stroke-width="28"/>
+  <path d="M226 192 L226 288 L306 240 Z" fill="#3b8de0"/>
+  <rect x="196" y="372" width="120" height="24" rx="12" fill="#f2f2f2"/>
+</svg>

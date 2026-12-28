@@ -1,3 +1,5 @@
 build/
 preview/usb-stick/SensusTV/demo-epg.xml
 node_modules/
+
+ihu/qml/
