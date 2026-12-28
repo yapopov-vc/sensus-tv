@@ -62,7 +62,7 @@ Item {
     property var channels: []
     property string currentKey: ""
     property int tab: 0
-    property string page: ""                // "", "add", "url", "usb", "phone"
+    property string page: ""                // "", "add", "url", "usb", "phone", "diagnostics"
     property var candidate: null
     property bool videoOnly: false
     property real now: new Date().getTime()
@@ -74,18 +74,44 @@ Item {
     property var relayInfo: ({ state: "idle" })
     property int tuneToken: 0
     property string quality: ""
+    property bool testOverride: Motion.TEST_OVERRIDE_DEFAULT
+    property bool testRevealed: false       // the hidden Settings item, shown after a long press on the version
+    property int carReports: 0              // car signal reports since start
+    property var carEvents: []              // the latest reports, newest first: {time, speedLevel, restricted}
+    property string version: "0.1.0-beta"
 
-    readonly property bool pictureAllowed: Motion.pictureAllowed(carRestricted)
+    readonly property var decision: Motion.decide(carRestricted, testOverride)
+    readonly property bool pictureAllowed: decision.picture
     readonly property int currentIndex: indexOfKey(currentKey)
     readonly property var current: currentIndex >= 0 ? channels[currentIndex] : null
 
-    onCarRestrictedChanged: logLine(Motion.logLine(carSpeedLevel, carRestricted))
+    // One QVICIFHUInfo callback sets both values; count it once.
+    onCarRestrictedChanged: carReport.restart()
+    onCarSpeedLevelChanged: carReport.restart()
+    Timer { id: carReport; interval: 0; onTriggered: root.carReported() }
+
+    function carReported() {
+        carReports = carReports + 1;
+        var list = [{ time: new Date().getTime(), speedLevel: carSpeedLevel, restricted: carRestricted }].concat(carEvents);
+        carEvents = list.slice(0, 8);
+        logLine(Motion.logLine(carSpeedLevel, carRestricted));
+    }
+
+    function setTestOverride(on) {
+        testOverride = on;
+        model.testOverride = on;
+        save();
+        logLine("[car] test override " + (on ? "on" : "off"));
+    }
     onCatalogTextChanged: start()
     Component.onCompleted: if (catalogText !== "") start()
 
     function start() {
         catalog = Sources.parseCatalog(catalogText);
         model = Sources.load(stored, catalog);
+        testOverride = model.testOverride === undefined ? Motion.TEST_OVERRIDE_DEFAULT : !!model.testOverride;
+        if (testOverride)
+            logLine("[car] test override on");
         started = true;
         loadAll();
         rebuild();
@@ -479,7 +505,8 @@ Item {
             height: root.full ? Math.round(parent.width * 9 / 16) : parent.height - nowBar.height
             backendUrl: root.videoBackend
             pictureAllowed: root.pictureAllowed
-            motionBadge: Motion.badge(root.carRestricted)
+            motionBadge: Motion.badge(root.carRestricted, root.testOverride)
+            overrideBadge: Motion.overrideBadge(root.testOverride)
             channelName: root.current ? root.current.name : ""
             programme: root.current ? root.current.now : ""
             hostState: root.playerState
@@ -538,7 +565,7 @@ Item {
             visible: root.full && !root.videoOnly
             y: nowBar.y + nowBar.height
             width: parent.width
-            labels: ["Каналы", "Программа", "Источники"]
+            labels: ["Каналы", "Программа", "Источники", "Настройки"]
             current: root.tab
             onPicked: root.tab = index
         }
@@ -577,6 +604,16 @@ Item {
                 onAddTapped: root.openPage("add")
                 onPackTapped: root.addPack(packId)
                 onRemoveTapped: root.removeSource(sourceId)
+            }
+            SettingsView {
+                anchors.fill: parent
+                visible: root.tab === 3
+                version: root.version
+                revealed: root.testRevealed
+                testOverride: root.testOverride
+                onRevealTest: root.testRevealed = true
+                onTestOverrideToggled: root.setTestOverride(!root.testOverride)
+                onDiagnosticsTapped: root.openPage("diagnostics")
             }
         }
 
@@ -630,6 +667,22 @@ Item {
             onBack: root.pageBack()
             onAdd: root.addCandidate()
             onRetry: root.openPage("phone")
+        }
+
+        DiagnosticsPage {
+            objectName: "diagnosticsPage"
+            anchors.fill: parent
+            visible: root.page === "diagnostics"
+            restricted: root.carRestricted
+            speedLevel: root.carSpeedLevel
+            reports: root.carReports
+            events: root.carEvents
+            decision: root.decision
+            testOverride: root.testOverride
+            playerState: video.state_
+            quality: root.quality
+            channelName: root.current ? root.current.name : ""
+            onBack: root.closePages()
         }
 
         Toast { id: toast; anchors.horizontalCenter: parent.horizontalCenter; y: parent.height - height - 32 }

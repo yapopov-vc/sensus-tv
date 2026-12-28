@@ -14,11 +14,11 @@ your warranty.
 
 По-русски: [кратко ниже](#по-русски).
 
-![Desktop preview: sound-only while driving, add playlist, URL check, USB stick, QR to phone](docs/preview.png)
+![Desktop preview: sound-only while driving, diagnostics, add playlist, URL check, QR to phone](docs/preview.png)
 
 ## What it does
 
-- **Video on top, channels and programme guide below**, laid out for the 748×856 full-screen safe area,
+- **Video on top, channels, programme guide, sources and settings below**, laid out for the 748×856 full-screen safe area,
   plus a compact widget for the home screen (748×397 under the unit's banner).
 - **Default source: official VGTRK channels** from Smotrim (Россия 1, Россия К, Россия 24).
   **One tap** adds the international public broadcasters pack (DW Русский, DW English for now; more
@@ -36,7 +36,7 @@ your warranty.
 
 ## Video while driving
 
-Sensus TV does not decide this itself. It follows the head unit's "driver restricted" signal
+Normally Sensus TV does not decide this itself. It follows the head unit's "driver restricted" signal
 (`QVICIFHUInfo`), which depends on the car's "Video allowed" configuration:
 
 | Car reports | Picture | Sound |
@@ -45,9 +45,24 @@ Sensus TV does not decide this itself. It follows the head unit's "driver restri
 | restricted = 1 | hidden, "sound only" card | yes |
 | nothing yet since start | hidden until the car reports | yes |
 
-There is no in-app override, timer or "show anyway" switch. Typing a URL is offered under the same
-condition. In many countries showing video in the driver's view while moving is illegal regardless of
-the car's settings; obey your local law.
+Typing a URL is offered only when the car reports restricted = 0. In many countries showing video in
+the driver's view while moving is illegal regardless of the car's settings; obey your local law.
+
+### Test override (temporary)
+
+For the first in-car tests there is a hidden switch: **Settings → long press on the version line →
+"Тест: видео без учёта движения"**. While it is on, video plays whatever the car reports, including
+before the first report after start, and a pink **"ТЕСТ: видео без учёта движения"** badge stays on
+the video. Turning it off restores the table above.
+
+> **The override is on by default in this build, temporarily**, so the first test in a car can compare
+> video while parked, while moving, and the car's own allow/deny. The default
+> (`TEST_OVERRIDE_DEFAULT` in `app/qml/js/motion.js`) will be switched off before a public SPAppstore
+> release.
+
+**Settings → Диагностика** shows the raw car signal (restricted, speed level, number of reports, the
+latest reports with times), the current decision (picture shown or hidden, sound, the reason) and the
+player state. Use it, with the log, when reporting an in-car test.
 
 ## Sources
 
@@ -97,6 +112,8 @@ The window is exactly 768×1024 with a mock Sensus status bar and climate bar ar
 | F9 | USB stick in / out |
 | PgDn / PgUp / Space | steering wheel next / previous / play-pause |
 | F12 | screenshot into `--shots` |
+
+The test override and diagnostics are in the app itself: Settings tab, long press on the version line.
 
 `--smoke` goes through the main screens and fails on any QML warning (CI runs it with
 `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software`).
@@ -154,7 +171,10 @@ belong to their owners; no logos are included.
 **Sensus TV** — ТВ-плеер для головного устройства Volvo Sensus (IHU 3.2). По умолчанию — официальные
 каналы ВГТРК («Смотрим»); в одно касание — пакет международных публичных вещателей; свой плейлист
 добавляется по адресу, с флешки или с телефона через QR-код. Видео в движении показывается, только
-если машина его разрешает (сигнал «водитель ограничен»); своего обхода в приложении нет.
+если машина его разрешает (сигнал «водитель ограничен»). Исключение — скрытый тестовый режим
+(Настройки → долгое нажатие на строку версии) для первых проверок в машине. **Сейчас он включён по
+умолчанию временно** и будет выключен перед публичным выпуском в SPAppstore. Экран «Диагностика»
+показывает сырой сигнал движения и текущее решение «видео / звук».
 
 Сейчас это первый срез: интерфейс на QML, логика плейлистов и источников, каталог с ежедневной
 проверкой в CI и предпросмотр на компьютере 768×1024. В машине приложение ещё не запускалось — список

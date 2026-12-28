@@ -36,7 +36,7 @@ function text(obj, lang) {
 }
 
 function defaultState(catalog) {
-    var state = { version: STATE_VERSION, sources: [], favorites: {}, last: "", relay: DEFAULT_RELAY, nextId: 1 };
+    var state = { version: STATE_VERSION, sources: [], favorites: {}, last: "", relay: DEFAULT_RELAY, nextId: 1, testOverride: undefined };
     for (var i = 0; i < catalog.packs.length; i++)
         if (catalog.packs[i]["default"])
             addPack(state, catalog, catalog.packs[i].id);

@@ -64,5 +64,7 @@ page links it, so rule 5 is not met yet.
 - **Do not copy code** from SPAppstore, sensusvpn, Weather, Fuel, Lichess or other projects under
   PolyForm Noncommercial or other non-GPL-compatible licences. Senstream and Android Auto+ (GPL-3.0)
   may be reused with attribution in `THIRD-PARTY.md`.
+- The test override (`TEST_OVERRIDE_DEFAULT` in `app/qml/js/motion.js`) is on by default only until
+  the first in-car tests. A release for the public SPAppstore repository must set it to `false`.
 - Say "desktop preview only" or "simulator only" about anything until somebody reports a run in a car,
   with the IHU version and logs.

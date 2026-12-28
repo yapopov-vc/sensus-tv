@@ -52,6 +52,7 @@ private:
     void reply(int id, int status, const QString &url, const QString &text, const QString &error = QString());
     void setRelay(const QString &state, const QString &extra = QString());
     void relayReceived(QNetworkReply *reply);
+    void relayWait();
 
     Options m_options;
     QPointer<QQuickItem> m_app;
@@ -61,4 +62,5 @@ private:
     QByteArray m_relayKey;
     QString m_relayName, m_relayBase, m_relayLink;
     int m_shots = 0;
+    int m_relayRetries = 0;
 };

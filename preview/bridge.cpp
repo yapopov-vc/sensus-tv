@@ -16,6 +16,7 @@
 #include <QQuickItemGrabResult>
 #include <QQuickWindow>
 #include <QRandomGenerator>
+#include <QTimer>
 #include <QUrl>
 #include <cstdio>
 
@@ -23,6 +24,7 @@
 
 static const qint64 kMaxBytes = 20 * 1024 * 1024;
 static const char *kUserAgent = "SensusTV-preview/0.1";
+static const int kRelayRetries = 30;
 
 Bridge::Bridge(const Options &options, QObject *parent)
     : QObject(parent), m_options(options), m_net(new QNetworkAccessManager(this))
@@ -180,8 +182,15 @@ void Bridge::startRelay(const QString &relayBase, const QString &pageUrl)
     m_relayLink = pageUrl + "#" + m_relayName + "." + base64url(key);
     if (relayBase != QLatin1String("https://ppng.io"))
         m_relayLink += "." + base64url(relayBase.toUtf8());
+    m_relayRetries = 0;
     setRelay("waiting");
-    QUrl u(relayBase + "/" + m_relayName);
+    relayWait();
+}
+
+// Waits on the relay channel; the phone may come minutes later, and relays drop idle connections.
+void Bridge::relayWait()
+{
+    QUrl u(m_relayBase + "/" + m_relayName);
     log(QStringLiteral("[relay] waiting at %1 (permit %2://%3:443/)").arg(u.toString(), u.scheme(), u.host()));
     QNetworkRequest request(u);
     request.setHeader(QNetworkRequest::UserAgentHeader, kUserAgent);
@@ -192,6 +201,7 @@ void Bridge::startRelay(const QString &relayBase, const QString &pageUrl)
 
 void Bridge::cancelRelay()
 {
+    m_relayName.clear();
     if (m_relayReply) {
         QNetworkReply *r = m_relayReply;
         m_relayReply = nullptr;
@@ -235,6 +245,14 @@ void Bridge::relayReceived(QNetworkReply *r)
     m_relayReply = nullptr;
     if (r->error() != QNetworkReply::NoError) {
         log("[relay] error " + r->errorString());
+        if (++m_relayRetries <= kRelayRetries) {
+            const QString name = m_relayName;
+            QTimer::singleShot(2000, this, [this, name]() {
+                if (m_relayName == name && !m_relayReply)
+                    relayWait();
+            });
+            return;
+        }
         setRelay("error", r->errorString());
         return;
     }

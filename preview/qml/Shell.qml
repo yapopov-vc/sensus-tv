@@ -82,7 +82,6 @@ Rectangle {
         onLoaded: {
             shell.placeApp();
             bridge.attach(item);
-            shell.setCar(-1);
             if (smoke) smokeTimer.start();
         }
     }
@@ -140,26 +139,34 @@ Rectangle {
 
     // ---- CI smoke run: go through the main screens, then quit ----
     property int smokeStep: 0
+    property int smokeFailures: 0
+    function check(ok, what) {
+        if (!ok) { smokeFailures++; console.error("smoke: failed: " + what); }
+    }
     Timer {
         id: smokeTimer
         interval: 400; repeat: true
         onTriggered: {
             var a = shell.app;
             switch (shell.smokeStep++) {
-            case 0: bridge.shot("channels"); break;
+            case 0: bridge.shot("channels"); check(a.pictureAllowed === a.testOverride, "picture before the first car signal"); break;
             case 1: a.tab = 1; break;
             case 2: bridge.shot("guide"); a.tab = 2; break;
             case 3: bridge.shot("sources"); a.addPack("intl-public"); break;
             case 4: a.openPage("add"); break;
             case 5: bridge.shot("add"); shell.setCar(0); a.openPage("url"); break;
             case 6: bridge.shot("url"); a.openPage("usb"); break;
-            case 7: bridge.shot("usb"); a.closePages(); shell.setCar(1); break;
-            case 8: bridge.shot("restricted"); shell.steer("next"); break;
-            case 9: shell.fullScreen = false; break;
-            case 10: bridge.shot("widget"); break;
+            case 7: bridge.shot("usb"); a.closePages(); a.setTestOverride(true); shell.setCar(1); break;
+            case 8: bridge.shot("override-driving"); check(a.pictureAllowed, "override shows the picture while restricted"); a.setTestOverride(false); break;
+            case 9: bridge.shot("restricted"); check(!a.pictureAllowed, "no picture while restricted without the override"); shell.steer("next"); break;
+            case 10: a.tab = 3; a.testRevealed = true; break;
+            case 11: bridge.shot("settings"); a.openPage("diagnostics"); break;
+            case 12: bridge.shot("diagnostics"); a.closePages(); shell.fullScreen = false; break;
+            case 13: bridge.shot("widget"); break;
             default:
                 stop();
                 if (a.channels.length < 5) { console.error("smoke: expected channels, got " + a.channels.length); Qt.exit(4); }
+                else if (shell.smokeFailures > 0) Qt.exit(5);
                 else shell.smokeDone();
             }
         }

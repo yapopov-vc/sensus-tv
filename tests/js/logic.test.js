@@ -88,16 +88,36 @@ test('hls: variants and the choice for the IHU decoder', () => {
   assert.ok(Hls.isMaster(MASTER));
 });
 
-test('motion: picture only when the car says so, no override', () => {
-  assert.strictEqual(Motion.pictureAllowed(0), true);
-  assert.strictEqual(Motion.pictureAllowed(1), false);
-  assert.strictEqual(Motion.pictureAllowed(-1), false);
-  assert.strictEqual(Motion.pictureAllowed(undefined), false);
+test('motion: without the test override, the picture follows the car', () => {
+  assert.strictEqual(Motion.pictureAllowed(0, false), true);
+  assert.strictEqual(Motion.pictureAllowed(1, false), false);
+  assert.strictEqual(Motion.pictureAllowed(-1, false), false);
+  assert.strictEqual(Motion.pictureAllowed(undefined, false), false);
+  assert.strictEqual(Motion.decide(1, false).sound, true);
   assert.strictEqual(Motion.typingAllowed(1), false);
-  assert.strictEqual(Motion.badge(0), '');
-  assert.match(Motion.badge(1), /Только звук/);
-  assert.match(Motion.badge(-1), /сигнал/);
+  assert.strictEqual(Motion.badge(0, false), '');
+  assert.match(Motion.badge(1, false), /Только звук/);
+  assert.match(Motion.badge(-1, false), /сигнал/);
+  assert.strictEqual(Motion.overrideBadge(false), '');
   assert.strictEqual(Motion.logLine(3, 1), '[car] speed level 3, restricted 1');
+});
+
+test('motion: the test override shows the picture in every car state, with a badge', () => {
+  for (const r of [-1, 0, 1]) {
+    const d = Motion.decide(r, true);
+    assert.strictEqual(d.picture, true);
+    assert.strictEqual(d.sound, true);
+    assert.match(d.reason, /Тестовый режим/);
+    assert.strictEqual(Motion.badge(r, true), '');
+  }
+  assert.match(Motion.overrideBadge(true), /ТЕСТ/);
+  assert.strictEqual(Motion.typingAllowed(-1), false);
+  assert.strictEqual(Motion.describeRestricted(1), '1 — ограничено');
+  assert.strictEqual(Motion.describeRestricted(-1), 'нет сигнала с запуска');
+});
+
+test('motion: the override is on by default for the first in-car tests (temporary)', () => {
+  assert.strictEqual(Motion.TEST_OVERRIDE_DEFAULT, true);
 });
 
 test('xmltv: programmes, time zones and now/next', () => {

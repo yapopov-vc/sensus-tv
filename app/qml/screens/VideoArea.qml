@@ -11,6 +11,7 @@ Rectangle {
     property string backendUrl: ""
     property bool pictureAllowed: false
     property string motionBadge: ""
+    property string overrideBadge: ""
     property string channelName: ""
     property string programme: ""
     property string hostState: "idle"           // from the host when there is no QML backend
@@ -131,10 +132,18 @@ Rectangle {
 
     MouseArea { anchors.fill: parent; onClicked: area.tapped() }
 
-    Badge {
-        objectName: "motionBadge"
+    Column {
         x: 16; y: 16
-        label: area.motionBadge
+        spacing: 8
+        Badge {
+            objectName: "overrideBadge"
+            label: area.overrideBadge
+            tint: "#ff5fd2"
+        }
+        Badge {
+            objectName: "motionBadge"
+            label: area.motionBadge
+        }
     }
     Badge {
         anchors.right: parent.right
