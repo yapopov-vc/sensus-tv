@@ -39,6 +39,8 @@ Item {
     property int steeringSerial: 0
     property string videoBackend: ""        // QML player for the desktop preview; empty on the unit
     property string addPageUrl: "https://yapopov-vc.github.io/sensus-tv/add/"
+    property string carSource: "предпросмотр"  // where the car signal comes from, for diagnostics
+    property string unitInfo: ""             // which head unit, for diagnostics
 
     // ---- told to the host ------------------------------------------------------------------
     signal wantsFullScreen()
@@ -50,8 +52,8 @@ Item {
     signal cancelRelay()
     signal wantsPlay(string url)
     signal wantsStop()
-    signal wantsPause(bool paused)
-    signal videoPlace(int x, int y, int w, int h, bool picture)
+    signal wantsPause(int paused)           // int, not bool: the unit's host takes int and QString only
+    signal videoPlace(int x, int y, int w, int h, int picture)
     signal logLine(string line)
 
     // ---- state -----------------------------------------------------------------------------
@@ -528,8 +530,8 @@ Item {
             onTapped: if (root.full && root.pictureAllowed) root.videoOnly = !root.videoOnly
             onWantsPlay: root.wantsPlay(url)
             onWantsStop: root.wantsStop()
-            onWantsPause: root.wantsPause(paused)
-            onPlaced: root.videoPlace(x, y, w, h, picture)
+            onWantsPause: root.wantsPause(paused ? 1 : 0)
+            onPlaced: root.videoPlace(x, y, w, h, picture ? 1 : 0)
         }
 
         // video only: programme above and below, tap to return
@@ -699,6 +701,9 @@ Item {
             playerState: video.state_
             quality: root.quality
             maxHeight: root.maxHeight
+            carSource: root.carSource
+            unitInfo: root.unitInfo
+            version: root.version
             channelName: root.current ? root.current.name : ""
             onBack: root.closePages()
         }

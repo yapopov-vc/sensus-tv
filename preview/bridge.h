@@ -45,7 +45,7 @@ private slots:
     void startRelay(const QString &relayBase, const QString &pageUrl);
     void cancelRelay();
     void save(const QString &json);
-    void videoPlace(int x, int y, int w, int h, bool picture);
+    void videoPlace(int x, int y, int w, int h, int picture);
     void appLog(const QString &line);
 
 private:

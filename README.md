@@ -120,6 +120,25 @@ The test override and diagnostics are in the app itself: Settings tab, long pres
 `--smoke` goes through the main screens and fails on any QML warning (CI runs it with
 `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software`).
 
+## Head-unit test build
+
+`ihu/` is Sensus TV as a [sensus-kit](https://github.com/AYastrebov/sensus-kit) app (kit pinned as the submodule
+`ihu/kit`): the same QML page, the kit's view program, and `ihu/host/` for the car signal (`QVICIFHUInfo`), the saved
+state, USB sticks and the log. **It has no player and no network yet**: the page says so where the video would be.
+It is for a first try in a car: installing, the screen, the car's motion signal and the diagnostics.
+
+```sh
+git submodule update --init
+sudo apt-get install clang lld llvm make     # and uv: https://docs.astral.sh/uv/
+make -C ihu/kit/OpenIHU/sdk libs
+make -C ihu test                             # the program in the kit's simulator, the page in Qt 6
+make -C ihu vbf                              # ihu/build/car/SensusTV_v<version>.vbf
+```
+
+The VBF is a deployment VBF (`tools/vbf/deploy-vbf.py`, from Senstream and Android Auto+, GPL-3.0) and is meant
+for Homebrew's **Repositories → Install from USB**. How to install and what to check: [docs/ihu-test-checklist.md](docs/ihu-test-checklist.md)
+(Russian). PackageID `0x9E`. A tag `v*-test*` makes a GitHub pre-release with the VBF.
+
 ## Layout
 
 | Path | What |
@@ -131,6 +150,8 @@ The test override and diagnostics are in the app itself: Settings tab, long pres
 | `tools/check-qt51.js` | Refuses syntax Qt 5.1 lacks (the preview's newer Qt would accept it) |
 | `preview/` | Desktop host: stand-ins for network, USB, phone relay, storage, car signal and steering keys |
 | `web/add/` | Phone page for adding a playlist by QR (GitHub Pages) |
+| `ihu/` | The head-unit build on sensus-kit: `app.conf`, `host/`, `tests/`, the kit in `ihu/kit` |
+| `tools/vbf/` | The deployment VBF for a USB stick (GPL-3.0, from Senstream / Android Auto+) |
 | `tests/js/` | Unit tests (`node --test tests/js/*.test.js`) |
 
 The page talks to its host only through properties of its root item (host → page) and signals
@@ -150,8 +171,9 @@ because the unit's Qt has no moc. `placeX/Y/Width/Height`, `banner` and `full` m
 
 ## What still needs the car
 
-- **Native host and player**: sensus-kit host (MIT) as the view, OMX H.264 decoding, AAC/MP3 sound via
-  `waveOut`, the decoder guard against reboots. Planned to reuse Senstream / Android Auto+ code
+- **Player and network on the unit** (the sensus-kit host, car signal and diagnostics are in `ihu/`): OMX H.264
+  decoding, AAC/MP3 sound via `waveOut`, the decoder guard against reboots, an HLS client over HTTPS with the
+  unit's firewall permits. Planned to reuse Senstream / Android Auto+ code
   (GPL-3.0) with attribution.
 - **Car signal**: how `QVICIFHUInfo` behaves with "Video allowed" = Always / Speed dependent / Never;
   whether a report arrives at all when nothing changes.

@@ -16,6 +16,9 @@ Rectangle {
     property string playerState: ""
     property string quality: ""
     property int maxHeight: 720
+    property string carSource: ""
+    property string unitInfo: ""
+    property string version: ""
     property string channelName: ""
     signal back()
     color: Theme.bg
@@ -45,6 +48,7 @@ Rectangle {
             InfoRow { objectName: "rawRestricted"; label: "restricted"; value: Motion.describeRestricted(page.restricted) }
             InfoRow { label: "speed level"; value: page.speedLevel < 0 ? "—" : String(page.speedLevel) }
             InfoRow { label: "Сообщений с запуска"; value: String(page.reports) }
+            InfoRow { objectName: "carSource"; label: "Источник сигнала"; value: page.carSource }
 
             SectionTitle { text: "Решение" }
             InfoRow {
@@ -72,6 +76,10 @@ Rectangle {
             InfoRow { label: "Канал"; value: page.channelName !== "" ? page.channelName : "—" }
             InfoRow { label: "Состояние"; value: page.playerState + (page.quality ? " \u00b7 " + page.quality : "") }
             InfoRow { label: "Макс. разрешение"; value: page.maxHeight + "p" }
+
+            SectionTitle { text: "Сборка" }
+            InfoRow { label: "Версия"; value: page.version }
+            InfoRow { label: "Блок"; value: page.unitInfo !== "" ? page.unitInfo : "—" }
 
             SectionTitle { text: "Последние сигналы" }
             Text {

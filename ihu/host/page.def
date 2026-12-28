@@ -1,0 +1,13 @@
+# The signals of app/qml/main.qml that the program hears, and the C function for each (kit/tools/ihu-slots.py).
+# Arguments are int or QString; a QString comes as (const wchar_t *text, int length).
+saved(QString)                  tv_saved
+wantsFetch(int,QString)         tv_fetch
+wantsFile(int,QString)          tv_file
+wantsUsbScan()                  tv_usb_scan
+wantsRelay(QString,QString)     tv_relay
+cancelRelay()                   tv_relay_cancel
+wantsPlay(QString)              tv_play
+wantsStop()                     tv_stop
+wantsPause(int)                 tv_pause
+videoPlace(int,int,int,int,int) tv_video_place
+logLine(QString)                tv_log

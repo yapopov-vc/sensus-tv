@@ -40,9 +40,11 @@ void Bridge::attach(QQuickItem *app)
     connect(app, SIGNAL(wantsRelay(QString,QString)), this, SLOT(startRelay(QString,QString)));
     connect(app, SIGNAL(cancelRelay()), this, SLOT(cancelRelay()));
     connect(app, SIGNAL(saved(QString)), this, SLOT(save(QString)));
-    connect(app, SIGNAL(videoPlace(int,int,int,int,bool)), this, SLOT(videoPlace(int,int,int,int,bool)));
+    connect(app, SIGNAL(videoPlace(int,int,int,int,int)), this, SLOT(videoPlace(int,int,int,int,int)));
     connect(app, SIGNAL(logLine(QString)), this, SLOT(appLog(QString)));
 
+    app->setProperty("carSource", QStringLiteral("предпросмотр: F6 / F7"));
+    app->setProperty("unitInfo", QStringLiteral("ПК, Qt ") + QString::fromLatin1(qVersion()));
     if (m_options.video)
         app->setProperty("videoBackend", QUrl::fromLocalFile(m_options.root + "/preview/qml/PreviewVideo.qml").toString());
 
@@ -275,7 +277,7 @@ void Bridge::save(const QString &json)
         f.write(json.toUtf8());
 }
 
-void Bridge::videoPlace(int x, int y, int w, int h, bool picture)
+void Bridge::videoPlace(int x, int y, int w, int h, int picture)
 {
     log(QStringLiteral("[video] place %1,%2 %3x%4 picture %5").arg(x).arg(y).arg(w).arg(h).arg(picture ? "on" : "off"));
 }

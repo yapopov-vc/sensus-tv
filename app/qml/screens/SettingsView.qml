@@ -26,7 +26,7 @@ Flickable {
         Rectangle {
             objectName: "diagnostics"
             width: parent.width
-            height: 88
+            height: 80
             color: diagArea.pressed ? Theme.bgPressed : "transparent"
             Column {
                 anchors.left: parent.left
@@ -53,10 +53,10 @@ Flickable {
         Item {
             objectName: "maxHeight"
             width: parent.width
-            height: 132
+            height: 118
             Column {
                 x: Theme.pad
-                y: 12
+                y: 8
                 width: parent.width - 2 * Theme.pad
                 spacing: 2
                 Text { text: "Максимальное разрешение"; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.sizeBody }
@@ -69,7 +69,7 @@ Flickable {
             }
             Row {
                 x: Theme.pad
-                y: 72
+                y: 64
                 width: parent.width - 2 * Theme.pad
                 spacing: 8
                 Repeater {
@@ -131,7 +131,7 @@ Flickable {
         Item {
             objectName: "version"
             width: parent.width
-            height: 76
+            height: 72
             Text {
                 x: Theme.pad
                 anchors.verticalCenter: parent.verticalCenter

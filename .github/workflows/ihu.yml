@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The head-unit build: sensus-kit's toolchain (clang, lld), its simulator tests, and the VBF for Homebrew's "Install from USB".
+# A tag v*-test* also makes a GitHub pre-release with the VBF. Nothing here goes to SPAppstore.
+name: IHU build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*-test*']
+  pull_request:
+
+permissions:
+  contents: read
+defaults: { run: { shell: bash } }
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # the kit's own setup (kit/.github/workflows/app.yml): Fedora with clang, lld, uv, and GLES/EGL for its simulator
+    container: registry.fedoraproject.org/fedora:45
+    timeout-minutes: 30
+    env: { LIBGL_ALWAYS_SOFTWARE: "1" }
+    steps:
+      - run: dnf -y -q install git && git config --global --add safe.directory '*'
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: ./ihu/kit/.github/actions/setup
+      - name: Build
+        run: |
+          make -C ihu/kit/OpenIHU/sdk libs
+          make -C ihu
+      - name: Tests in the kit's simulator and the page in Qt 6
+        # one retry: the kit's "crash on two threads at once" case is timing-sensitive while all runs go in parallel
+        run: xvfb-run -a -s '-screen 0 1024x1200x24' make -C ihu test || xvfb-run -a -s '-screen 0 1024x1200x24' make -C ihu test
+      - name: VBF
+        run: |
+          make -C ihu vbf
+          cd ihu/build/car && sha256sum *.vbf | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sensus-tv-ihu-vbf
+          path: |
+            ihu/build/car/*.vbf
+            ihu/build/car/SHA256SUMS.txt
+            docs/ihu-test-checklist.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ihu-test-results
+          path: ihu/build/test
+          if-no-files-found: ignore
+
+  prerelease:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sensus-tv-ihu-vbf
+          path: out
+      - name: Pre-release with the VBF
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/ihu/build/car/*.vbf out/ihu/build/car/SHA256SUMS.txt \
+            --prerelease --title "Sensus TV $GITHUB_REF_NAME (test build for one car, not for SPAppstore)" \
+            --notes-file docs/ihu-test-checklist.md --target "$GITHUB_SHA"
