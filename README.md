@@ -98,7 +98,8 @@ The window is exactly 768×1024 with a mock Sensus status bar and climate bar ar
 | PgDn / PgUp / Space | steering wheel next / previous / play-pause |
 | F12 | screenshot into `--shots` |
 
-`--smoke` goes through the main screens offscreen and fails on any QML warning (used in CI).
+`--smoke` goes through the main screens and fails on any QML warning (CI runs it with
+`QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software`).
 
 ## Layout
 

@@ -45,6 +45,7 @@ jobs:
       - name: Smoke run (offscreen; fails on any QML warning)
         env:
           QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software   # the runner has no OpenGL
         run: |
           python3 preview/make-demo-epg.py
           ./build/sensus-tv-preview --smoke --state "$RUNNER_TEMP/state.json" --shots "$RUNNER_TEMP/shots"
