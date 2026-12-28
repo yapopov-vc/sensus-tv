@@ -81,7 +81,7 @@ function addPack(state, catalog, packId) {
     return id;
 }
 
-// entry: {name, url, epgUrl, text, origin: "url"|"usb"|"phone", fileName}
+// entry: {name, url, epgUrl, text, epgText, origin: "url"|"usb"|"phone", fileName, fileUrl}
 function addPlaylist(state, entry) {
     var copied = !!entry.text && entry.text.length <= MAX_COPIED_BYTES;
     var src = {
@@ -91,8 +91,10 @@ function addPlaylist(state, entry) {
         url: entry.url || "",
         epgUrl: entry.epgUrl || "",
         text: copied ? entry.text : "",
+        epgText: entry.epgText && entry.epgText.length <= MAX_COPIED_BYTES ? entry.epgText : "",
         origin: entry.origin || "url",
         fileName: entry.fileName || "",
+        fileUrl: entry.fileUrl || "",
         enabled: true
     };
     state.sources.push(src);

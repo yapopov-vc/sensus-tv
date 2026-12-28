@@ -1,0 +1,614 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Sensus TV. The unit has Qt 5.1: QtQuick 2.0 and ES5 JavaScript only, no QtQuick.Controls.
+// The window covers the whole 768x1024 screen and is see-through; the host says which part is ours
+// (placeX/Y/Width/Height), as in sensus-kit's host/tile.cpp. The page talks to the host only through
+// properties of this root (host -> page) and signals (page -> host): the unit has no moc.
+import QtQuick 2.0
+import "js/theme.js" as Theme
+import "js/motion.js" as Motion
+import "js/sources.js" as Sources
+import "js/m3u.js" as M3u
+import "js/xmltv.js" as Xmltv
+import "screens"
+import "components"
+
+Item {
+    id: root
+    objectName: "app"
+    width: 768
+    height: 1024
+    focus: true
+
+    // ---- set by the host -------------------------------------------------------------------
+    property int placeX: 10
+    property int placeY: 56
+    property int placeWidth: 748
+    property int placeHeight: 856
+    property int banner: 0
+    property int full: 1
+    property string stored: ""              // the state saved last time (JSON), given back at start
+    property string catalogText: ""         // sources/sources.json, bundled or updated
+    property int carRestricted: -1          // QVICIFHUInfo: -1 no report yet, 0 allowed, 1 restricted
+    property int carSpeedLevel: -1
+    property string fetched: ""             // reply to wantsFetch/wantsFile: {id, status, url, text, error}
+    property string usb: ""                 // {present, files: [{path, name, folder, size}]}
+    property string relay: ""               // {state, link, base, payload, error}
+    property string playerState: "idle"     // when the native player is used: idle|loading|playing|paused|error
+    property string steeringKey: ""         // "next" | "previous" | "playpause", with steeringSerial
+    property int steeringSerial: 0
+    property string videoBackend: ""        // QML player for the desktop preview; empty on the unit
+    property string addPageUrl: "https://yapopov-vc.github.io/sensus-tv/add/"
+
+    // ---- told to the host ------------------------------------------------------------------
+    signal wantsFullScreen()
+    signal saved(string json)
+    signal wantsFetch(int id, string url)
+    signal wantsFile(int id, string path)
+    signal wantsUsbScan()
+    signal wantsRelay(string relayBase, string pageUrl)
+    signal cancelRelay()
+    signal wantsPlay(string url)
+    signal wantsStop()
+    signal wantsPause(bool paused)
+    signal videoPlace(int x, int y, int w, int h, bool picture)
+    signal logLine(string line)
+
+    // ---- state -----------------------------------------------------------------------------
+    property var catalog: ({ packs: [] })
+    property var model: ({ sources: [], favorites: {} })
+    property var parsed: ({})               // playlist source id -> M3u.parse()
+    property var guides: ({})               // source id -> Xmltv.parse()
+    property var channels: []
+    property string currentKey: ""
+    property int tab: 0
+    property string page: ""                // "", "add", "url", "usb", "phone"
+    property var candidate: null
+    property bool videoOnly: false
+    property real now: new Date().getTime()
+    property bool started: false
+    property int revision: 0                // bumped when `model` changes in place
+    property int nextRequest: 1
+    property var callbacks: ({})
+    property var usbInfo: ({ present: false, files: [] })
+    property var relayInfo: ({ state: "idle" })
+
+    readonly property bool pictureAllowed: Motion.pictureAllowed(carRestricted)
+    readonly property int currentIndex: indexOfKey(currentKey)
+    readonly property var current: currentIndex >= 0 ? channels[currentIndex] : null
+
+    onCarRestrictedChanged: logLine(Motion.logLine(carSpeedLevel, carRestricted))
+    onCatalogTextChanged: start()
+    Component.onCompleted: if (catalogText !== "") start()
+
+    function start() {
+        catalog = Sources.parseCatalog(catalogText);
+        model = Sources.load(stored, catalog);
+        started = true;
+        loadAll();
+        rebuild();
+        var key = model.last;
+        if (indexOfKey(key) < 0 && channels.length > 0)
+            key = channels[0].key;
+        if (key)
+            tune(indexOfKey(key));
+    }
+
+    function save() {
+        saved(JSON.stringify(model));
+    }
+
+    function request(kind, arg, callback) {
+        var id = nextRequest;
+        nextRequest = nextRequest + 1;
+        callbacks[id] = callback;
+        if (kind === "file")
+            wantsFile(id, arg);
+        else
+            wantsFetch(id, arg);
+    }
+    onFetchedChanged: {
+        var r;
+        try { r = JSON.parse(fetched); } catch (e) { return; }
+        var cb = callbacks[r.id];
+        if (cb) {
+            delete callbacks[r.id];
+            cb(r);
+        }
+    }
+    onUsbChanged: {
+        try { usbInfo = JSON.parse(usb); } catch (e) { usbInfo = { present: false, files: [] }; }
+    }
+    onRelayChanged: {
+        try { relayInfo = JSON.parse(relay); } catch (e) { relayInfo = { state: "error", error: "?" }; }
+        if (relayInfo.state === "received")
+            receivedFromPhone(relayInfo.payload);
+    }
+
+    // ---- sources and channels --------------------------------------------------------------
+    function loadAll() {
+        for (var i = 0; i < model.sources.length; i++)
+            if (model.sources[i].kind === "playlist")
+                loadPlaylist(model.sources[i]);
+    }
+
+    function loadPlaylist(src) {
+        if (src.text) {
+            var p = M3u.parse(src.text, src.url || src.fileUrl || "");
+            parsed[src.id] = p;
+            loadGuide(src, p);
+            return;
+        }
+        if (!src.url)
+            return;
+        request("fetch", src.url, function (r) {
+            if (r.status !== 200)
+                return;
+            var p2 = M3u.parse(r.text, r.url || src.url);
+            parsed[src.id] = p2;
+            loadGuide(src, p2);
+            rebuild();
+        });
+    }
+
+    function keepIds(p) {
+        var keep = {};
+        for (var i = 0; i < p.channels.length; i++) {
+            var c = p.channels[i];
+            if (c.tvgId) keep[c.tvgId] = true;
+            if (c.tvgName) keep[c.tvgName] = true;
+            keep[c.name] = true;
+        }
+        return keep;
+    }
+
+    function loadGuide(src, p) {
+        if (src.epgText) {
+            guides[src.id] = Xmltv.parse(src.epgText, keepIds(p));
+            return;
+        }
+        var epg = src.epgUrl || p.tvgUrls[0] || "";
+        if (!epg)
+            return;
+        request("fetch", epg, function (r) {
+            if (r.status !== 200)
+                return;
+            guides[src.id] = Xmltv.parse(r.text, keepIds(p));
+            rebuild();
+        });
+    }
+
+    function guideOf(ch) {
+        return ch ? guides[ch.sourceId] : null;
+    }
+
+    function upcoming(ch, count) {
+        var g = guideOf(ch);
+        if (!g) return [];
+        var list = Xmltv.upcoming(g, ch.tvgId, now, count);
+        if (list.length === 0 && ch.name)
+            list = Xmltv.upcoming(g, ch.name, now, count);
+        return list;
+    }
+
+    function rebuild() {
+        var list = Sources.channels(model, catalog, parsed);
+        for (var i = 0; i < list.length; i++) {
+            var up = upcoming(list[i], 1);
+            list[i].now = up.length > 0 && up[0].start <= now ? "Сейчас: " + up[0].title : "";
+        }
+        channels = list;
+    }
+
+    function indexOfKey(key) {
+        for (var i = 0; i < channels.length; i++)
+            if (channels[i].key === key)
+                return i;
+        return -1;
+    }
+
+    function sourceRows() {
+        var rows = [];
+        for (var i = 0; i < model.sources.length; i++) {
+            var s = model.sources[i];
+            var n = 0;
+            for (var j = 0; j < channels.length; j++)
+                if (channels[j].sourceId === s.id) n++;
+            var how = s.kind === "pack" ? "Встроенный пакет" : s.origin === "usb" ? "С флешки, копия в машине" :
+                s.origin === "phone" ? "С телефона" : "По адресу";
+            rows.push({ sid: s.id, title: s.name, detail: how + " \u00b7 " + n + " кан.", kind: "source",
+                        removable: s.kind !== "pack" || !isDefaultPack(s.packId), packId: s.packId || "",
+                        section: "Мои источники" });
+        }
+        var packs = availablePacks();
+        for (var k = 0; k < packs.length; k++)
+            rows.push({ sid: "", title: packs[k].title, detail: packs[k].detail, kind: "pack", removable: false,
+                        packId: packs[k].packId, section: "Пакеты в одно касание" });
+        return rows;
+    }
+
+    function isDefaultPack(packId) {
+        var pack = Sources.findPack(catalog, packId);
+        return !!pack && !!pack["default"];
+    }
+
+    function availablePacks() {
+        var out = [];
+        for (var i = 0; i < catalog.packs.length; i++) {
+            var p = catalog.packs[i];
+            if (!Sources.hasPack(model, p.id))
+                out.push({ packId: p.id, title: Sources.text(p.name), detail: p.channels.length + " кан. \u00b7 " + Sources.text(p.description) });
+        }
+        return out;
+    }
+
+    function addPack(packId) {
+        if (Sources.addPack(model, catalog, packId)) {
+            save();
+            rebuild();
+            var pack = Sources.findPack(catalog, packId);
+            toast.show("Добавлено: " + Sources.text(pack.name));
+        }
+        revision++;
+        page = "";
+    }
+
+    function removeSource(id) {
+        Sources.removeSource(model, id);
+        delete parsed[id];
+        delete guides[id];
+        save();
+        rebuild();
+        revision++;
+    }
+
+    // ---- checking and adding an own playlist ------------------------------------------------
+    // entry: {url | text, baseUrl, epgUrl, name, origin, fileName}
+    function check(entry) {
+        candidate = { busy: true, entry: entry };
+        if (entry.text !== undefined) {
+            examine(entry, entry.text, entry.baseUrl || "");
+            return;
+        }
+        request("fetch", entry.url, function (r) {
+            if (r.status !== 200) {
+                candidate = { error: "Не удалось загрузить: " + (r.error || "HTTP " + r.status), entry: entry };
+                return;
+            }
+            examine(entry, r.text, r.url || entry.url);
+        });
+    }
+
+    function examine(entry, text, baseUrl) {
+        var kind = M3u.detect(text);
+        if (kind === "json") {
+            var f = Sources.readSourcesFile(text);
+            candidate = f.error ? { error: f.error, entry: entry } :
+                { entry: entry, sourcesFile: f, hasPasswords: f.hasPasswords,
+                  summary: { kind: "sources", channels: f.entries.length, groups: 0, withGuide: 0, unsupported: f.unsupported } };
+            return;
+        }
+        if (kind === "xmltv") {
+            candidate = { error: "Это программа передач (XMLTV), а не плейлист. Укажите её в поле «Программа передач».", entry: entry };
+            return;
+        }
+        if (kind === "unknown") {
+            candidate = { error: "Это не плейлист M3U.", entry: entry };
+            return;
+        }
+        var p = M3u.parse(text, baseUrl);
+        if (kind === "hls") {
+            p.channels[0].name = entry.name || "Поток";
+            p.channels[0].url = baseUrl || entry.url;
+        }
+        var epg = entry.epgUrl || p.tvgUrls[0] || "";
+        var keepText = entry.text !== undefined ? text : "";
+        if (!epg || p.channels.length === 0) {
+            candidate = { entry: entry, parsed: p, text: keepText, baseUrl: baseUrl, summary: Sources.summarize(p, 0) };
+            return;
+        }
+        candidate = { busy: true, entry: entry };
+        request("fetch", epg, function (r) {
+            var g = r.status === 200 ? Xmltv.parse(r.text, keepIds(p)) : null;
+            candidate = { entry: entry, parsed: p, text: keepText, baseUrl: baseUrl, guide: g, epgUrl: epg,
+                          epgText: g && entry.origin !== "url" ? r.text : "", summary: Sources.summarize(p, Xmltv.channelsWithGuide(g, p.channels)) };
+        });
+    }
+
+    function addCandidate() {
+        var c = candidate;
+        if (!c || !c.summary)
+            return;
+        var added = 0;
+        if (c.sourcesFile) {
+            for (var i = 0; i < c.sourcesFile.entries.length; i++) {
+                var e = c.sourcesFile.entries[i];
+                var sid = Sources.addPlaylist(model, { name: e.name, url: e.url, epgUrl: e.epgUrl, origin: c.entry.origin });
+                loadPlaylist(Sources.findSource(model, sid));
+                added++;
+            }
+            toast.show("Добавлено источников: " + added);
+        } else {
+            var id = Sources.addPlaylist(model, {
+                name: c.entry.name, url: c.entry.url || "", epgUrl: c.epgUrl || c.entry.epgUrl || "",
+                text: c.text, epgText: c.epgText || "", origin: c.entry.origin, fileName: c.entry.fileName || "", fileUrl: c.baseUrl || ""
+            });
+            parsed[id] = c.parsed;
+            if (c.guide) guides[id] = c.guide;
+            toast.show("Добавлено каналов: " + c.parsed.channels.length);
+        }
+        save();
+        rebuild();
+        revision++;
+        candidate = null;
+        closePages();
+        tab = 0;
+    }
+
+    function receivedFromPhone(payload) {
+        var data;
+        try { data = JSON.parse(payload); } catch (e) {
+            candidate = { error: "Телефон прислал непонятные данные." };
+            return;
+        }
+        if (data.kind === "m3u-text")
+            check({ text: data.text || "", name: data.name || "", epgUrl: data.epg || "", origin: "phone", fileName: data.fileName || "" });
+        else
+            check({ url: data.url || "", name: data.name || "", epgUrl: data.epg || "", origin: "phone" });
+    }
+
+    function openPage(p) {
+        candidate = null;
+        page = p;
+        if (p === "usb")
+            wantsUsbScan();
+        if (p === "phone") {
+            relayInfo = { state: "idle" };
+            wantsRelay(model.relay || Sources.DEFAULT_RELAY, addPageUrl);
+        }
+    }
+
+    // Text from a hardware keyboard (desktop preview); on the unit only the on-screen keyboard types.
+    function typeText(text, erase) {
+        if (page !== "url" || !Motion.typingAllowed(carRestricted))
+            return false;
+        urlPage.edit(urlPage.activeField, erase ? "erase" : "type", text);
+        return true;
+    }
+
+    function closePages() {
+        if (page === "phone")
+            cancelRelay();
+        page = "";
+        candidate = null;
+    }
+
+    function pageBack() {
+        if (page === "add") closePages();
+        else { if (page === "phone") cancelRelay(); candidate = null; page = "add"; }
+    }
+
+    // ---- playback --------------------------------------------------------------------------
+    function tune(index) {
+        if (index < 0 || index >= channels.length)
+            return;
+        var ch = channels[index];
+        currentKey = ch.key;
+        model.last = ch.key;
+        save();
+        video.play(ch.url);
+    }
+
+    function step(delta) {
+        if (channels.length === 0) return;
+        var i = currentIndex < 0 ? 0 : (currentIndex + delta + channels.length) % channels.length;
+        tune(i);
+    }
+
+    function steering(key) {
+        if (key === "next") step(1);
+        else if (key === "previous") step(-1);
+        else if (key === "playpause") video.togglePause();
+    }
+    onSteeringSerialChanged: steering(steeringKey)
+
+    Keys.onPressed: {
+        if (event.key === Qt.Key_MediaNext) steering("next");
+        else if (event.key === Qt.Key_MediaPrevious) steering("previous");
+        else if (event.key === Qt.Key_MediaTogglePlayPause || event.key === Qt.Key_MediaPlay || event.key === Qt.Key_MediaPause) steering("playpause");
+        else return;
+        event.accepted = true;
+    }
+
+    Timer {
+        interval: 30000; running: true; repeat: true
+        onTriggered: { root.now = new Date().getTime(); root.rebuild(); }
+    }
+
+    // ---- the screen ------------------------------------------------------------------------
+    Rectangle {
+        // the title in the unit's banner above the widget
+        x: root.placeX; y: root.placeY - root.banner
+        width: root.placeWidth; height: root.banner
+        visible: root.banner > 0
+        color: Theme.bg
+        Text {
+            x: 28; anchors.bottom: parent.bottom; anchors.bottomMargin: 18
+            text: "Sensus TV"; color: Theme.text; font.family: Theme.font; font.pixelSize: 44
+        }
+    }
+
+    Rectangle {
+        id: place
+        x: root.placeX; y: root.placeY
+        width: root.placeWidth; height: root.placeHeight
+        color: Theme.bg
+        clip: true
+
+        VideoArea {
+            id: video
+            objectName: "video"
+            x: root.full ? 0 : Math.round((parent.width - width) / 2)
+            y: root.full && root.videoOnly ? Math.round((parent.height - height) / 2) : 0
+            width: root.full ? parent.width : Math.round(height * 16 / 9)
+            height: root.full ? Math.round(parent.width * 9 / 16) : parent.height - nowBar.height
+            backendUrl: root.videoBackend
+            pictureAllowed: root.pictureAllowed
+            motionBadge: Motion.badge(root.carRestricted)
+            channelName: root.current ? root.current.name : ""
+            programme: root.current ? root.current.now : ""
+            hostState: root.playerState
+            onTapped: if (root.full && root.pictureAllowed) root.videoOnly = !root.videoOnly
+            onWantsPlay: root.wantsPlay(url)
+            onWantsStop: root.wantsStop()
+            onWantsPause: root.wantsPause(paused)
+            onPlaced: root.videoPlace(x, y, w, h, picture)
+        }
+
+        // video only: programme above and below, tap to return
+        Text {
+            visible: root.videoOnly && root.full
+            x: Theme.pad; y: Theme.pad
+            width: parent.width - 2 * Theme.pad
+            text: root.current ? (root.currentIndex + 1) + "  " + root.current.name : ""
+            color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.sizeTitle
+        }
+        Text {
+            visible: root.videoOnly && root.full
+            x: Theme.pad; y: video.y + video.height + Theme.pad
+            width: parent.width - 2 * Theme.pad
+            wrapMode: Text.WordWrap
+            text: root.current && root.current.now ? root.current.now : "Нажмите на видео, чтобы вернуться"
+            color: Theme.textDim; font.family: Theme.font; font.pixelSize: Theme.sizeBody
+        }
+
+        NowBar {
+            id: nowBar
+            objectName: "nowBar"
+            visible: !root.videoOnly || !root.full
+            y: root.full ? video.height : parent.height - height
+            width: parent.width
+            number: root.currentIndex >= 0 ? String(root.currentIndex + 1) : ""
+            channelName: root.current ? root.current.name : ""
+            programme: root.current ? root.current.now : ""
+            paused: video.state_ === "paused"
+            favorite: root.current ? root.current.favorite : false
+            compact: !root.full
+            onPrevious: root.step(-1)
+            onNext: root.step(1)
+            onPlayPause: video.togglePause()
+            onToggleFavorite: {
+                if (!root.current) return;
+                Sources.toggleFavorite(root.model, root.current.key);
+                root.save();
+                root.rebuild();
+            }
+            onExpand: root.wantsFullScreen()
+        }
+
+        TabBar {
+            id: tabs
+            objectName: "tabs"
+            visible: root.full && !root.videoOnly
+            y: nowBar.y + nowBar.height
+            width: parent.width
+            labels: ["Каналы", "Программа", "Источники"]
+            current: root.tab
+            onPicked: root.tab = index
+        }
+
+        Item {
+            id: content
+            visible: root.full && !root.videoOnly
+            y: tabs.y + tabs.height
+            width: parent.width
+            height: parent.height - y
+
+            ChannelsView {
+                anchors.fill: parent
+                visible: root.tab === 0
+                channels: root.channels
+                currentKey: root.currentKey
+                onPicked: root.tune(index)
+                onFavoriteToggled: {
+                    Sources.toggleFavorite(root.model, root.channels[index].key);
+                    root.save();
+                    root.rebuild();
+                }
+            }
+            GuideView {
+                anchors.fill: parent
+                visible: root.tab === 1
+                channelName: root.current ? root.current.name : ""
+                programmes: root.tab === 1 ? root.upcoming(root.current, 24) : []
+                hasGuide: !!root.guideOf(root.current)
+                now: root.now
+            }
+            SourcesView {
+                anchors.fill: parent
+                visible: root.tab === 2
+                rows: root.started ? root.sourceRowsFor(root.revision, root.channels) : []
+                onAddTapped: root.openPage("add")
+                onPackTapped: root.addPack(packId)
+                onRemoveTapped: root.removeSource(sourceId)
+            }
+        }
+
+        AddSourcePage {
+            objectName: "addPage"
+            anchors.fill: parent
+            visible: root.page === "add"
+            packs: root.page === "add" && root.revision >= 0 ? root.availablePacks() : []
+            onBack: root.pageBack()
+            onByUrl: root.openPage("url")
+            onByUsb: root.openPage("usb")
+            onByPhone: root.openPage("phone")
+            onPackTapped: root.addPack(packId)
+        }
+        UrlPage {
+            id: urlPage
+            objectName: "urlPage"
+            anchors.fill: parent
+            visible: root.page === "url"
+            typingAllowed: Motion.typingAllowed(root.carRestricted)
+            candidate: root.page === "url" ? root.candidate : null
+            onBack: root.pageBack()
+            onCheck: root.check({ url: url, epgUrl: epg, name: name, origin: "url" })
+            onAdd: root.addCandidate()
+        }
+        UsbPage {
+            objectName: "usbPage"
+            anchors.fill: parent
+            visible: root.page === "usb"
+            usb: root.usbInfo
+            candidate: root.page === "usb" ? root.candidate : null
+            onBack: root.pageBack()
+            onOpen: {
+                root.candidate = { busy: true };
+                root.request("file", path, function (r) {
+                    if (r.status !== 200) {
+                        root.candidate = { error: "Файл не читается: " + (r.error || r.status) };
+                        return;
+                    }
+                    root.check({ text: r.text, baseUrl: r.url, name: name.replace(/\.(m3u8?|json)$/i, ""), origin: "usb", fileName: name });
+                });
+            }
+            onAdd: root.addCandidate()
+        }
+        QrPage {
+            objectName: "qrPage"
+            anchors.fill: parent
+            visible: root.page === "phone"
+            relay: root.relayInfo
+            candidate: root.page === "phone" ? root.candidate : null
+            onBack: root.pageBack()
+            onAdd: root.addCandidate()
+            onRetry: root.openPage("phone")
+        }
+
+        Toast { id: toast; anchors.horizontalCenter: parent.horizontalCenter; y: parent.height - height - 32 }
+    }
+
+    function sourceRowsFor(revision, channels) {
+        return sourceRows();
+    }
+}
