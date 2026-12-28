@@ -8,6 +8,14 @@ Rectangle {
     property string sublabel: ""
     property string glyph: ""
     property int pixels: Theme.sizeBody
+    // The unit's "Sans" font has no media-control or star glyphs: they drew as empty boxes.
+    // ASCII marks are in every font the IHU ships.
+    readonly property string mark: glyph === "\u23ee" ? "|<" : glyph === "\u23ed" ? ">|" :
+        glyph === "\u23f8" ? "||" : glyph === "\u25b6" ? ">" :
+        glyph === "\u2605" || glyph === "\u2606" ? "*" :
+        glyph === "\u2328" ? "Aa" : glyph === "\u21e9" ? "USB" :
+        glyph === "\u25a6" ? "QR" : glyph === "\u2715" ? "x" :
+        glyph === "\u2922" ? "[]" : glyph
     property bool primary: false
     property bool live: true
     property bool flat: false
@@ -28,10 +36,9 @@ Rectangle {
         Text {
             width: parent.width
             visible: button.glyph !== ""
-            text: button.glyph
+            text: button.mark
             horizontalAlignment: Text.AlignHCenter
             color: Theme.text
-            font.family: Theme.font
             font.pixelSize: button.label === "" ? button.pixels + 8 : Theme.sizeLarge + 8
         }
         Text {

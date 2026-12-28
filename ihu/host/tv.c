@@ -397,7 +397,10 @@ void on_shown(int on)                                  /* the app's window is on
 
 void on_draw(void)
 {
-  if (shown && area.picture && player_state == PLAYER_PLAYING) picture_draw(area.x, area.y, area.w, area.h);
+  /* pictures have to leave the decoder while the first segment is still loading; waiting for "playing" filled the
+   * decoder's row, blocked the player, and left the screen on «Подключаюсь…» with a few seconds of sound */
+  if (shown && area.picture && (player_state == PLAYER_PLAYING || player_state == PLAYER_LOADING))
+    picture_draw(area.x, area.y, area.w, area.h);
 }
 
 static int player_told = -1;
@@ -413,8 +416,8 @@ static void player_tell(void)
     if (s == PLAYER_ERROR && t[0]) LOG("[player] trouble: %s", t);
   }
   if (++detail_beats >= 50) {                          /* once a second, for the diagnostics */
-    char d[240];
-    wchar_t w[240];
+    char d[512];
+    wchar_t w[512];
     detail_beats = 0;
     player_detail(d, sizeof d);
     int k = utf8(d, (int)strlen(d), w);
@@ -441,15 +444,18 @@ void tv_log(const wchar_t *text, int n)
 
 /* ---- moments ---- */
 
-static int told_state = -1, told_level = -2, told_restricted = -2, told_reports = -1;
+static int told_state = -1, told_level = -2, told_restricted = -2, told_reports = -1, told_heard = -1;
 static unsigned beats;
 
 static void tell_car_source(void)
 {
-  const wchar_t *s = car_state == CAR_LISTENING ? L"QVICIFHUInfo: подписка есть" :
-                     car_state == CAR_ASKING ? L"QVICIFHUInfo: подписываюсь\u2026" :
-                     car_state == CAR_REFUSED ? L"QVICIFHUInfo: блок отказал" :
-                     car_state == CAR_NOT_32 ? L"не IHU 3.2: сигнал не запрашивается" : L"не запрошен";
+  wchar_t s[120];
+  if (car_state == CAR_LISTENING)
+    wsprintfW(s, L"QVICIFHUInfo: подписка есть, сообщений %d (машина шлёт только изменения)", car_heard);
+  else if (car_state == CAR_ASKING) wsprintfW(s, L"QVICIFHUInfo: подписываюсь\u2026");
+  else if (car_state == CAR_REFUSED) wsprintfW(s, L"QVICIFHUInfo: блок отказал");
+  else if (car_state == CAR_NOT_32) wsprintfW(s, L"не IHU 3.2: сигнал не запрашивается");
+  else wsprintfW(s, L"не запрошен");
   tile_set_text("carSource", s, (int)ihu_wcslen(s));
 }
 
@@ -486,7 +492,7 @@ void on_start(void)
 
 void on_beat(void)
 {
-  if (car_state != told_state) { told_state = car_state; tell_car_source(); }
+  if (car_state != told_state || car_heard != told_heard) { told_state = car_state; told_heard = car_heard; tell_car_source(); }
   if (car_reports != told_reports) {
     told_reports = car_reports;
     int level = car_level, r = car_restricted;

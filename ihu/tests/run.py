@@ -157,11 +157,13 @@ def net_scene(name, args, want, never=()):
 
 def player():
     """an HLS master over HTTPS: the variant, the segments into the decoder's queue (no decoder in the simulator), AAC into waveOut"""
-    return net_scene('player', '--state 0.3,4 --signal 1,videoPlace,10,56,748,421,1 --signal 1.2,wantsPlay,https://localhost/stream/master.m3u8 --exit-after 25',
+    bad = net_scene('player', '--state 0.3,4 --signal 1,videoPlace,10,56,748,421,1 --signal 1.2,wantsPlay,https://localhost/stream/master.m3u8 --exit-after 25',
                      ['sim: a rule for one program', '[net] leave for TCP to port 443: 0', 'sim: the way to localhost is asked for',
                       'certificate checked', '[player] variant 180p', '[player] 3 segments', '[video] a stream of 320x180',
-                      '[sound] waveOutOpen, device 44, 48000 Hz: 0', 'playerState playing', '[player] the stream has ended'],
+                      '[sound] waveOutOpen, device 44, 48000 Hz: 0', '[player] the stream has ended'],
                      ['AAC frames broken 1', 'TLS failed'])
+    log = (app.out / 'player' / 'log.txt').read_text()
+    return bad + (['the player never said it was playing'] if 'playerState playing' not in log else [])
 
 
 def no_picture():

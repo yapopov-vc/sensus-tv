@@ -58,7 +58,7 @@ Item {
             Text {
                 id: chipText
                 anchors.centerIn: parent
-                text: modelData === "" ? "Все" : modelData
+                text: modelData === "" ? "Все" : modelData === "\u2605" ? "Избр." : modelData
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.sizeSmall
@@ -122,7 +122,7 @@ Item {
                 color: starArea.pressed ? Theme.bgPressed : "transparent"
                 Text {
                     anchors.centerIn: parent
-                    text: ch.favorite ? "\u2605" : "\u2606"
+                    text: ch.favorite ? "*" : "+"
                     color: ch.favorite ? Theme.warn : Theme.textFaint
                     font.pixelSize: 34
                 }
@@ -136,7 +136,7 @@ Item {
             visible: list.count === 0
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
-            text: view.filter === "\u2605" ? "Нет избранных каналов. Нажмите \u2606 у канала." : "Нет каналов. Добавьте источник на вкладке «Источники»."
+            text: view.filter === "\u2605" ? "Нет избранных каналов. Нажмите + у канала." : "Нет каналов. Добавьте источник на вкладке «Источники»."
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.sizeSmall

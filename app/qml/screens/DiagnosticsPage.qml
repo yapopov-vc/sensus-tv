@@ -94,7 +94,7 @@ Rectangle {
             SectionTitle { text: "Последние сигналы" }
             Text {
                 visible: page.events.length === 0
-                text: "Пока ни одного: машина присылает только изменения."
+                text: "Пока ни одного: машина присылает только изменения. Проедьте несколько метров с пассажиром — тогда должны появиться restricted и speed level."
                 color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.sizeSmall

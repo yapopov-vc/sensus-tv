@@ -16,6 +16,7 @@ Rectangle {
     property string programme: ""
     property string hostState: "idle"           // from the host when there is no QML backend
     property string quality: ""
+    property string playerDetail: ""
     property bool covered: false               // a page lies over the area: the unit's native picture must not be drawn
     readonly property var backend: loader.item
     readonly property string state_: backend ? backend.playerState : hostState
@@ -124,7 +125,8 @@ Rectangle {
         width: parent.width - 2 * Theme.pad
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
-        text: area.state_ === "loading" ? "Подключаюсь\u2026" : area.state_ === "error" ? "Канал недоступен" :
+        text: area.state_ === "loading" ? ("Подключаюсь\u2026" + (area.playerDetail !== "" ? "\n" + area.playerDetail : "")) :
+              area.state_ === "error" ? ("Канал недоступен" + (area.playerDetail !== "" ? "\n" + area.playerDetail : "")) :
               area.state_ === "noplayer" ? "Видео здесь будет показываться.\nПлеера в этой тестовой сборке ещё нет." : "Выберите канал"
         color: area.state_ === "error" ? Theme.bad : area.state_ === "noplayer" ? Theme.good : Theme.textDim
         font.family: Theme.font

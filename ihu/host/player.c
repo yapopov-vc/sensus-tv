@@ -17,7 +17,7 @@ enum { URL_MOST = 1024, PLAYLIST_MOST = 512 * 1024, SEGMENTS = 128, READ = 16384
 
 volatile int player_state;
 static lock lk;
-static char want_url[URL_MOST], trouble[160];
+static char want_url[URL_MOST], trouble[160], step[80];
 static volatile int want_seq, stop_now, picture_on, play_count, paused;
 static HANDLE wake;
 
@@ -26,10 +26,17 @@ static ts demux;
 static u8 *video_buf, *audio_buf, *read_buf;
 static aac *dec;
 static int video_on, any_video, sound_asked;
-static u32 first_ms, first_tick, audio_ms, audio_part, aac_bad, segments_read, bytes_read;
+static u32 first_ms, first_tick, audio_ms, audio_part, aac_bad, segments_read, segments_begun, bytes_read;
+static int last_http, playlist_ok;
+static u32 video_pushed, audio_frames, video_drops;
 
 static int stopped(int seq) { return stop_now || seq != want_seq; }
 static void set_trouble(const char *t) { lock_in(&lk); str_copy(trouble, sizeof trouble, t); lock_out(&lk); }
+static void set_step(const char *t) { lock_in(&lk); str_copy(step, sizeof step, t); lock_out(&lk); }
+static void mark_playing(void)
+{
+  if (player_state == PLAYER_LOADING) { player_state = PLAYER_PLAYING; set_trouble(""); }
+}
 
 /* ---- addresses ---- */
 typedef struct { server s; char path[URL_MOST]; } where;
@@ -141,9 +148,12 @@ static void read_media(char *text, media_list *m)      /* the segments' addresse
 static char *fetch(http *h, const char *url, u32 *n, int *status)
 {
   where w;
+  set_step("плейлист");
   if (!split(url, &w)) { set_trouble("адрес потока не читается"); return 0; }
   char *t = (char *)http_all(h, &w.s, "GET", w.path, "", 0, PLAYLIST_MOST, n, status);
+  last_http = status ? *status : 0;
   if (!t) set_trouble(http_error(h));
+  else playlist_ok = 1;
   return t;
 }
 
@@ -164,8 +174,18 @@ static void got_video(void *ctx, const u8 *p, u32 n, u32 ms)
     if (!h264_size(p, n, &w, &h)) return;              /* until a picture with its sizes, which can be begun at */
     video_start(w, h);
     video_on = 1;
+    set_step("декодер");
   }
-  while (!video_push(p, n, ms, has_key(p, n))) { if (stopped(session_seq)) return; Sleep(5); }
+  /* the pictures have to be taken off the decoder while the first segment is still coming in; waiting here for a full
+   * queue used to stall the whole player, so a picture that cannot go in is dropped and the sound keeps moving */
+  u32 began = GetTickCount();
+  while (!video_push(p, n, ms, has_key(p, n))) {
+    if (stopped(session_seq)) return;
+    if (GetTickCount() - began > 1500) { video_drops++; LOG("[player] a picture is dropped: the decoder is not taking it"); return; }
+    Sleep(5);
+  }
+  video_pushed++;
+  mark_playing();
 }
 static void got_pairs(void *ctx, const short *pairs, int frames)
 {
@@ -178,7 +198,9 @@ static void got_pairs(void *ctx, const short *pairs, int frames)
   audio_part += (u32)frames * 1000u;                   /* 1024 pairs at 48 kHz are 21.33 ms */
   audio_ms += audio_part / 48000u;
   audio_part %= 48000u;
-  if (!sound_asked && sound_waiting() > 500) { sound_asked = 1; sound_play(1); }
+  audio_frames += (u32)frames;
+  if (!sound_asked && sound_waiting() > 500) { sound_asked = 1; sound_play(1); set_step("звук"); }
+  mark_playing();
 }
 static void got_audio(void *ctx, const u8 *p, u32 n, u32 ms)
 {
@@ -194,7 +216,10 @@ static void begin(void)
   ts_start(&demux, video_buf, audio_buf, got_video, got_audio, 0);
   aac_reset(dec);
   video_on = any_video = sound_asked = 0;
-  audio_ms = audio_part = aac_bad = segments_read = bytes_read = 0;
+  audio_ms = audio_part = aac_bad = segments_read = segments_begun = bytes_read = 0;
+  last_http = playlist_ok = 0;
+  video_pushed = audio_frames = video_drops = 0;
+  set_step("старт");
 }
 static void end(void)
 {
@@ -210,7 +235,10 @@ static int read_segment(http *h, const char *url, int seq)
   where w;
   if (!split(url, &w)) return 0;
   int status = http_ask(h, &w.s, "GET", w.path, "", 0);
+  last_http = status;
   if (status != 200) { http_close(h); if (status > 0) { char t[64]; fmt(t, sizeof t, "сервер ответил %d", status); set_trouble(t); } else set_trouble(http_error(h)); return 0; }
+  segments_begun++;
+  set_step("сегмент");
   for (;;) {
     int r = http_read(h, read_buf, READ, 15000);
     if (r == 0) break;
@@ -260,7 +288,7 @@ static void session(int seq, const char *url)
       resolve(media_url, text + m.s[i].at, seg_url, sizeof seg_url);
       if (!read_segment(h, seg_url, seq)) { failures++; break; }
       next = m.s[i].seq + 1; got = 1; failures = 0; quiet = GetTickCount();
-      if (player_state != PLAYER_PLAYING) { player_state = PLAYER_PLAYING; set_trouble(""); }
+      mark_playing();
       if (segments_read == 1 || segments_read % 50 == 0) LOG("[player] %u segments, %u kB; AAC frames broken %u", segments_read, bytes_read >> 10, aac_bad);
     }
     os_free(text);
@@ -337,7 +365,7 @@ u32 player_clock(void)
   if (sound_state == SOUND_ON) return sound_ms();
   return any_video ? first_ms + (GetTickCount() - first_tick) - 800 : 0;      /* no sound: the pictures go by the clock, a little behind */
 }
-int player_frames(void) { return picture_on && video_on && video_due(player_clock()); }
+int player_frames(void) { return picture_on && video_on && (video_due(player_clock()) || video_ready()); }
 const char *player_trouble(void) { return trouble; }
 void player_detail(char *out, int cap)
 {
@@ -345,5 +373,8 @@ void player_detail(char *out, int cap)
   video_counts(&shown, &skipped);
   const char *v = !picture_on ? "не показывается" : video_state == VIDEO_HELD ? "декодер не тронут после сбоя" : video_state == VIDEO_BROKEN ? "декодер не работает" : video_on ? "декодер работает" : "ждёт";
   const char *s = sound_state == SOUND_ON ? "играет" : sound_state == SOUND_REFUSED ? "машина не дала звук" : sound_state == SOUND_TAKEN ? "звук забран" : sound_state == SOUND_ASKING ? "запрошен" : "нет";
-  fmt(out, cap, "видео: %s, кадров %u (пропущено %u); звук: %s; сегментов %u", v, shown, skipped, s, segments_read);
+  const char *where = step[0] ? step : "нет";
+  fmt(out, cap, "шаг: %s; HTTP %d; плейлист %s; сегментов %u (начато %u); байт %u; видео: %s, кадров %u (пропущено %u, в декодер %u, сброшено %u); звук: %s, кадров AAC %u (ошибок %u)%s%s",
+      where, last_http, playlist_ok ? "есть" : "нет", segments_read, segments_begun, bytes_read, v, shown, skipped, video_pushed, video_drops, s, audio_frames, aac_bad,
+      trouble[0] ? "; " : "", trouble[0] ? trouble : "");
 }
