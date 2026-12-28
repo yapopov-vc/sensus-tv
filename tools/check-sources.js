@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Checks sources/sources.json: the catalog rules (CONTRIBUTING.md) always, and with --online that
-// every stream loads, offers an H.264 variant the IHU 3.2 can decode, and serves segments.
+// every stream loads, offers an H.264 variant up to 1080p (the highest choice in the app's
+// settings), and serves segments. The report names the variant the default setting (720p) plays.
 //
 //   node tools/check-sources.js [--online] [--probe] [--json report.json] [catalog.json]
 'use strict';
@@ -97,7 +98,15 @@ async function head(url) {
   }
 }
 
-function ffprobe(url) {
+// One retry: a live stream's probe occasionally fails to connect on the first try.
+async function ffprobe(url) {
+  const first = await ffprobeOnce(url);
+  if (!first.error) return first;
+  await new Promise((r) => setTimeout(r, 2000));
+  return ffprobeOnce(url);
+}
+
+function ffprobeOnce(url) {
   return new Promise((resolve) => {
     execFile('ffprobe', ['-v', 'error', '-user_agent', USER_AGENT, '-rw_timeout', '15000000', '-select_streams', 'v:0',
       '-show_entries', 'stream=codec_name,profile,width,height', '-of', 'json', url], { timeout: 60000 }, (err, stdout) => {
@@ -128,13 +137,15 @@ async function checkStream(ch, options) {
   let mediaText = master.text;
   if (Hls.isMaster(master.text)) {
     const variants = Hls.variants(master.text, master.url);
-    const best = Hls.pick(variants);
+    const best = Hls.pick(variants, Hls.LIMITS);
     if (!best) {
       r.problems.push(`no H.264 variant within ${Hls.LIMITS.maxWidth}x${Hls.LIMITS.maxHeight} and ${Hls.LIMITS.maxBandwidth / 1e6} Mbit/s (` +
         variants.map((v) => `${v.width}x${v.height} ${v.codecs}`).join('; ') + ')');
       return r;
     }
-    r.variant = { width: best.width, height: best.height, bandwidth: best.bandwidth, profile: best.profile, codecs: best.codecs };
+    const atDefault = Hls.choose(variants, Hls.DEFAULT_MAX_HEIGHT);
+    r.variant = { width: best.width, height: best.height, bandwidth: best.bandwidth, profile: best.profile, codecs: best.codecs,
+                  defaultHeight: atDefault ? atDefault.height : 0 };
     const media = await get(best.uri);
     host(media.url);
     if (media.status !== 200) {
@@ -186,7 +197,8 @@ function markdown(errors, results) {
   if (results.length) {
     out.push('| Pack | Channel | Result | Variant | Hosts |', '|---|---|---|---|---|');
     for (const r of results) {
-      const v = r.variant ? `${r.variant.width}x${r.variant.height} ${r.variant.profile} ${(r.variant.bandwidth / 1e6).toFixed(1)} Mbit/s` :
+      const v = r.variant ? `${r.variant.width}x${r.variant.height} ${r.variant.profile} ${(r.variant.bandwidth / 1e6).toFixed(1)} Mbit/s` +
+        (r.variant.defaultHeight && r.variant.defaultHeight !== r.variant.height ? ` (at 720p setting: ${r.variant.defaultHeight}p)` : '') :
         r.probe ? `${r.probe.width}x${r.probe.height} ${r.probe.codec_name}` : '';
       out.push(`| ${r.pack} | ${r.name} | ${r.ok ? 'OK' : r.problems.join('; ')} | ${v} | ${r.hosts.join(', ')} |`);
     }

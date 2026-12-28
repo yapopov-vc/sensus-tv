@@ -65,10 +65,10 @@
         "en": "International public broadcasters"
       },
       "description": {
-        "ru": "Бесплатный эфир новостных каналов с их собственных серверов.",
-        "en": "Free news channels streamed from the broadcasters' own servers."
+        "ru": "Бесплатный эфир новостных каналов с их собственных серверов. CGTN Русский отдаёт только 1080p.",
+        "en": "Free news channels streamed from the broadcasters' own servers. CGTN Russian is 1080p only."
       },
-      "publisher": "Deutsche Welle",
+      "publisher": "Deutsche Welle, CGTN",
       "homepage": "https://github.com/yapopov-vc/sensus-tv/blob/main/CONTRIBUTING.md",
       "channels": [
         {
@@ -92,6 +92,17 @@
             "dwamdstream102.akamaized.net"
           ],
           "evidence": "https://www.dw.com/en/live-tv/channel-english"
+        },
+        {
+          "id": "cgtn-ru",
+          "name": "CGTN Русский",
+          "group": "Новости",
+          "tvgId": "CGTNRussian.cn",
+          "url": "https://russian-liveali.cgtn.com/hls/LSvexABhNipibK5KRuUkvHZ7220802LSTeze9o8tdFXMHsb1VosgoT220802cd/playlist.m3u8",
+          "officialHosts": [
+            "*.cgtn.com"
+          ],
+          "evidence": "https://russian.cgtn.com"
         }
       ]
     }

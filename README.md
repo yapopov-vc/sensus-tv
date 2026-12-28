@@ -21,8 +21,8 @@ your warranty.
 - **Video on top, channels, programme guide, sources and settings below**, laid out for the 748×856 full-screen safe area,
   plus a compact widget for the home screen (748×397 under the unit's banner).
 - **Default source: official VGTRK channels** from Smotrim (Россия 1, Россия К, Россия 24).
-  **One tap** adds the international public broadcasters pack (DW Русский, DW English for now; more
-  once a broadcaster's own page confirms the stream).
+  **One tap** adds the international public broadcasters pack (DW Русский, DW English, CGTN Русский;
+  CGTN is 1080p only). More once a broadcaster's own page confirms the stream.
 - **Your own playlist** (M3U/M3U8, optional XMLTV guide):
   - **URL** typed on the car's screen (keyboard with a URL row and a Cyrillic layout), with a
     "Check" step that shows how many channels and how many with a guide were found before saving;
@@ -32,7 +32,9 @@ your warranty.
     only in the URL fragment) and sends it through a [Piping Server](https://github.com/nwtgck/piping-server)
     (`ppng.io` by default), where the car is waiting. The relay only sees ciphertext.
 - **Steering-wheel keys**: next/previous channel and play/pause.
-- **Picks the HLS variant the decoder can take**: H.264, up to 1280×720 and 4 Mbit/s.
+- **Maximum resolution** in Settings: 480p, 576p, 720p (default) or 1080p. The app plays the best
+  H.264 variant up to that height, or the smallest one if a channel offers nothing lower. The screen
+  shows video in 748×421; 1080p is not yet confirmed on the unit's decoder in a car.
 
 ## Video while driving
 
@@ -140,7 +142,7 @@ because the unit's Qt has no moc. `placeX/Y/Width/Height`, `banner` and `full` m
 - **CI** (every push and PR): unit tests, Qt 5.1/ES5 check, catalog rules, `qmllint`, preview build
   and offscreen smoke run with screenshots as an artifact.
 - **Source URLs** (daily, and on PRs that touch the catalog): each stream must load over HTTPS from the
-  broadcaster's host, offer an H.264 variant ≤1280×720, serve segments, and pass `ffprobe`. The job
+  broadcaster's host, offer an H.264 variant up to 1080p, serve segments, and pass `ffprobe`. The job
   summary lists the chosen variant and every host a stream touches (the unit's firewall registers one
   host at a time).
 - **Pages** (manual): publishes `web/` to GitHub Pages. Needs Settings → Pages → Source "GitHub Actions"
@@ -156,7 +158,7 @@ because the unit's Qt has no moc. `placeX/Y/Width/Height`, `banner` and `full` m
 - **Network**: WFP hard permits and `QVICIFStreamCore` registration; whether streams whose playlist
   and segments are on different hosts work (all catalog streams today use one host each); whether the
   car's connection lets `live.smotrim.ru`, `ppng.io` and the broadcasters' CDNs through.
-- **Decoder limits**: 720p High profile from Smotrim, 576p from Россия К, 540p Main from DW.
+- **Decoder limits**: 1080p High profile from Smotrim and DW, 720p from Россия К, 1080p from CGTN.
 - Whether VGTRK streams play outside Russia.
 - A PackageID, the Homebrew repository files (`spappstore.json`), VBF packaging and the PR to
   SPAppstore-Repo — after a run in a car.

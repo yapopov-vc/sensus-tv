@@ -74,6 +74,7 @@ Item {
     property var relayInfo: ({ state: "idle" })
     property int tuneToken: 0
     property string quality: ""
+    property int maxHeight: Hls.DEFAULT_MAX_HEIGHT
     property bool testOverride: Motion.TEST_OVERRIDE_DEFAULT
     property bool testRevealed: false       // the hidden Settings item, shown after a long press on the version
     property int carReports: 0              // car signal reports since start
@@ -112,6 +113,8 @@ Item {
         testOverride = model.testOverride === undefined ? Motion.TEST_OVERRIDE_DEFAULT : !!model.testOverride;
         if (testOverride)
             logLine("[car] test override on");
+        if (Hls.MAX_HEIGHTS.indexOf(model.maxHeight) >= 0)
+            maxHeight = model.maxHeight;
         started = true;
         loadAll();
         rebuild();
@@ -427,7 +430,18 @@ Item {
         playChannel(ch);
     }
 
-    // The unit's decoder takes H.264 up to 1280x720: pick that variant from an HLS master playlist.
+    function setMaxHeight(h) {
+        if (Hls.MAX_HEIGHTS.indexOf(h) < 0 || h === maxHeight)
+            return;
+        maxHeight = h;
+        model.maxHeight = h;
+        save();
+        logLine("[player] max height " + h);
+        if (current)
+            playChannel(current);
+    }
+
+    // Pick the HLS variant for the chosen height: H.264, at most maxHeight.
     function playChannel(ch) {
         tuneToken = tuneToken + 1;
         var token = tuneToken;
@@ -437,13 +451,13 @@ Item {
                 return;
             var url = ch.url;
             if (r.status === 200 && Hls.isMaster(r.text)) {
-                var v = Hls.pick(Hls.variants(r.text, r.url || ch.url));
+                var v = Hls.choose(Hls.variants(r.text, r.url || ch.url), maxHeight);
                 if (v) {
                     url = v.uri;
                     quality = v.height ? v.height + "p" : "";
                     logLine("[player] " + ch.name + ": variant " + v.width + "x" + v.height + " " + v.profile + " " + v.bandwidth);
                 } else {
-                    logLine("[player] " + ch.name + ": no H.264 variant within 1280x720");
+                    logLine("[player] " + ch.name + ": no H.264 variant");
                 }
             }
             video.play(url);
@@ -611,6 +625,9 @@ Item {
                 version: root.version
                 revealed: root.testRevealed
                 testOverride: root.testOverride
+                maxHeight: root.maxHeight
+                maxHeights: Hls.MAX_HEIGHTS
+                onMaxHeightPicked: root.setMaxHeight(picked)
                 onRevealTest: root.testRevealed = true
                 onTestOverrideToggled: root.setTestOverride(!root.testOverride)
                 onDiagnosticsTapped: root.openPage("diagnostics")
@@ -681,6 +698,7 @@ Item {
             testOverride: root.testOverride
             playerState: video.state_
             quality: root.quality
+            maxHeight: root.maxHeight
             channelName: root.current ? root.current.name : ""
             onBack: root.closePages()
         }

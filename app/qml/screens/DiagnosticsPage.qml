@@ -15,6 +15,7 @@ Rectangle {
     property bool testOverride: false
     property string playerState: ""
     property string quality: ""
+    property int maxHeight: 720
     property string channelName: ""
     signal back()
     color: Theme.bg
@@ -70,6 +71,7 @@ Rectangle {
             SectionTitle { text: "Плеер" }
             InfoRow { label: "Канал"; value: page.channelName !== "" ? page.channelName : "—" }
             InfoRow { label: "Состояние"; value: page.playerState + (page.quality ? " \u00b7 " + page.quality : "") }
+            InfoRow { label: "Макс. разрешение"; value: page.maxHeight + "p" }
 
             SectionTitle { text: "Последние сигналы" }
             Text {

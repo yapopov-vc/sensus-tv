@@ -11,7 +11,9 @@ A stream goes into the catalog only if **all** of this holds:
 2. **Free.** No subscription, login or token, and no circumvention of any protection (DRM, signed
    URLs, geo-blocking, referer tricks).
 3. **HTTPS.**
-4. **Playable on an IHU 3.2:** an HLS variant with H.264 video up to 1280×720 and 4 Mbit/s. DASH is not
+4. **Playable on an IHU 3.2:** an HLS variant with H.264 video up to 1920×1080 and 12 Mbit/s. The app
+   plays the best variant up to the user's maximum resolution (720p by default) and falls back to the
+   smallest variant when a channel offers nothing lower, so say so in the pack description. DASH is not
    supported.
 5. **Evidence:** `evidence` is an HTTPS page of the broadcaster that shows or links the stream, and
    `officialHosts` (on the channel or its pack) lists the broadcaster's hosts. The checker refuses a
@@ -43,9 +45,7 @@ node --test tests/js/*.test.js
 The **Source URLs** workflow runs the same check daily. A stream that fails there is fixed or removed
 by a PR.
 
-Rejected candidates so far: Первый канал (official stream is DASH); CGTN Русский (the working official
-stream is a single 1080p rendition; the 720p rendition host refused connections when checked);
-France 24 English/French (no official HLS URL found on france24.com).
+Rejected candidates so far: Первый канал (official stream is DASH); France 24 English/French (no official HLS URL found on france24.com).
 
 Pending verification: Al Jazeera English (`live-hls-apps-aje-fa.getaj.net`). The domain is registered
 through MarkMonitor like aljazeera.com and the stream passes the technical checks, but no aljazeera.com

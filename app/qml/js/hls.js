@@ -4,8 +4,17 @@
 // HLS master playlists and the choice of a variant the IHU 3.2 hardware decoder can play.
 // ES5 only: the head unit runs Qt 5.1.
 
-// Android Auto+ decodes 1280x720@30 on an IHU 3.2; 1080p is untested on the unit.
-var LIMITS = { maxWidth: 1280, maxHeight: 720, maxBandwidth: 4000000 };
+// What the app asks of a variant. Height is the user's choice (Settings, default 720): the screen
+// shows the picture in 748x421, and 1080p on the unit's decoder is still to be confirmed in a car.
+var MAX_HEIGHTS = [480, 576, 720, 1080];
+var DEFAULT_MAX_HEIGHT = 720;
+// The catalog check: a channel must offer an H.264 variant up to the highest choice, 1080p.
+var LIMITS = { maxWidth: 1920, maxHeight: 1080, maxBandwidth: 12000000 };
+
+function limitsFor(maxHeight) {
+    var h = MAX_HEIGHTS.indexOf(maxHeight) >= 0 ? maxHeight : DEFAULT_MAX_HEIGHT;
+    return { maxWidth: Math.round(h * 16 / 9), maxHeight: h, maxBandwidth: h > 720 ? 12000000 : 4000000 };
+}
 
 function attrList(s) {
     var out = {};
@@ -78,6 +87,21 @@ function fits(v, limits) {
     if (v.height && v.height > limits.maxHeight)
         return false;
     return v.bandwidth <= limits.maxBandwidth;
+}
+
+// The variant to play for a height choice: the best within the limits; if none fits (a channel
+// that only offers more), the smallest H.264 variant, so the channel still plays.
+function choose(list, maxHeight) {
+    var best = pick(list, limitsFor(maxHeight));
+    if (best)
+        return best;
+    var least = null;
+    for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        if (v.h264 && (!least || (v.height && v.height < least.height) || (!least.height && v.bandwidth < least.bandwidth)))
+            least = v;
+    }
+    return least;
 }
 
 // The best variant within the limits; null when none fits.
