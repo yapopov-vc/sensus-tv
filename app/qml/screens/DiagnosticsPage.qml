@@ -23,6 +23,7 @@ Rectangle {
     property string channelName: ""
     signal back()
     color: Theme.bg
+    clip: true
 
     function hms(t) {
         var d = new Date(t);
@@ -33,9 +34,10 @@ Rectangle {
     PageHeader { id: header; width: parent.width; title: "Диагностика"; onBack: page.back() }
 
     Flickable {
-        anchors.top: header.bottom
-        anchors.bottom: parent.bottom
+        x: 0
+        y: header.height
         width: parent.width
+        height: parent.height - header.height
         contentHeight: column.height + Theme.pad
         clip: true
 

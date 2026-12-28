@@ -596,6 +596,7 @@ Item {
             y: tabs.y + tabs.height
             width: parent.width
             height: parent.height - y
+            clip: true
 
             ChannelsView {
                 anchors.fill: parent

@@ -4,6 +4,7 @@ import "../js/theme.js" as Theme
 
 Item {
     id: view
+    clip: true
     property var channels: []           // [{key, name, group, sourceName, favorite, now}]
     property string currentKey: ""
     property string filter: ""          // "" all, "\u2605" favorites, or a group
@@ -41,8 +42,11 @@ Item {
 
     ListView {
         id: chips
+        x: 0
+        y: 0
         width: parent.width
         height: 64
+        z: 1
         orientation: ListView.Horizontal
         spacing: 10
         header: Item { width: Theme.pad - 10; height: 1 }
@@ -70,9 +74,10 @@ Item {
     ListView {
         id: list
         objectName: "channelList"
-        anchors.top: chips.bottom
-        anchors.bottom: parent.bottom
+        x: 0
+        y: chips.height
         width: parent.width
+        height: parent.height - chips.height
         clip: true
         model: view.visibleIndexes()
         delegate: Rectangle {

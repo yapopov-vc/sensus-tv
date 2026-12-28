@@ -17,6 +17,7 @@ Rectangle {
     signal check(string url, string epg, string name)
     signal add()
     color: Theme.bg
+    clip: true
 
     function edit(f, op, s) {
         var fields = [urlField, epgField, nameField];

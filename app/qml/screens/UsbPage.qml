@@ -14,6 +14,7 @@ Rectangle {
     signal open(string path, string name)
     signal add()
     color: Theme.bg
+    clip: true
 
     PageHeader { id: header; width: parent.width; title: "Плейлист с флешки"; onBack: page.back() }
 
@@ -34,9 +35,10 @@ Rectangle {
     ListView {
         id: list
         objectName: "usbList"
-        anchors.top: header.bottom
-        anchors.bottom: footer.top
+        x: 0
+        y: header.height
         width: parent.width
+        height: parent.height - header.height - footer.height
         visible: page.usb.present
         clip: true
         model: page.usb.files

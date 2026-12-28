@@ -6,6 +6,7 @@ import "../components"
 
 Item {
     id: view
+    clip: true
     property var rows: []       // [{sid, title, detail, kind: "source"|"pack", removable, packId, section}]
     onRowsChanged: {
         rowModel.clear();
@@ -17,26 +18,26 @@ Item {
     signal packTapped(string packId)
     signal removeTapped(string sourceId)
 
+    SensusButton {
+        id: addSource
+        objectName: "addSource"
+        x: Theme.pad
+        y: 16
+        width: parent.width - 2 * Theme.pad
+        height: Theme.touch
+        primary: true
+        label: "+  Добавить свой плейлист"
+        onTapped: view.addTapped()
+    }
     ListView {
         id: list
         objectName: "sourceList"
-        anchors.fill: parent
+        x: 0
+        y: 104
+        width: parent.width
+        height: parent.height - 104
         clip: true
         model: rowModel
-        header: Item {
-            width: list.width
-            height: 104
-            SensusButton {
-                objectName: "addSource"
-                x: Theme.pad
-                y: 16
-                width: parent.width - 2 * Theme.pad
-                height: Theme.touch
-                primary: true
-                label: "+  Добавить свой плейлист"
-                onTapped: view.addTapped()
-            }
-        }
         section.property: "section"
         section.delegate: Item {
             width: list.width
