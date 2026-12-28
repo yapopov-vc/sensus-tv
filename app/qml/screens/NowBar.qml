@@ -12,6 +12,7 @@ Rectangle {
     property bool paused: false
     property bool favorite: false
     property bool compact: false            // the widget on the home screen
+    property bool testBadge: false          // the test override is on: shown here too, as the unit draws its video over the page
     signal previous()
     signal next()
     signal playPause()
@@ -46,8 +47,17 @@ Rectangle {
         }
         Text {
             width: parent.width
+            visible: bar.testBadge
+            text: "ТЕСТ: видео без учёта движения"
+            elide: Text.ElideRight
+            color: "#ff5fd2"
+            font.family: Theme.font
+            font.pixelSize: Theme.sizeTiny
+        }
+        Text {
+            width: parent.width
             text: bar.programme
-            visible: text !== ""
+            visible: text !== "" && !bar.testBadge
             elide: Text.ElideRight
             color: Theme.textDim
             font.family: Theme.font

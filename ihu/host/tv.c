@@ -1,12 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * The program's side of Sensus TV on the head unit, under the kit's host/tile.cpp. It answers what app/qml/main.qml asks for
- * (host/page.def) and tells it what the car says. This test build has no network and no player: the page shows that, and the
- * motion decision, the diagnostics and the test override work as in the desktop preview.
+ * (host/page.def), tells it what the car says, and runs the player (player.c) and the page's network (net.c).
  *
- * Everything here runs on Qt's thread except the car's callback (car.c), which only writes numbers that on_beat reads. */
+ * Everything here runs on Qt's thread; the car's callback (car.c), the player and the network work on threads of their own and
+ * leave what they have for on_beat. */
 #include "tile.h"
-#include "log.h"
+#include "unit.h"
 #include "tv.h"
+#include "player.h"
+#include "net.h"
+#include "os.h"
 
 enum { MAX_FILE = 4 * 1024 * 1024, PATH = 320 };
 
@@ -197,14 +200,54 @@ void tv_file(int id, const wchar_t *path, int n)
   if (p) { answer_file(id, p); ihu_free(p); }
 }
 
+/* a QString's text as UTF-8, ended with a 0; 0 if it does not fit */
+static int to_utf8(const wchar_t *s, int n, char *out, int cap)
+{
+  int k = 0;
+  for (int i = 0; i < n; i++) {
+    unsigned c = s[i];
+    if (k + 4 >= cap) return 0;
+    if (c < 0x80) out[k++] = (char)c;
+    else if (c < 0x800) { out[k++] = (char)(0xC0 | (c >> 6)); out[k++] = (char)(0x80 | (c & 63)); }
+    else { out[k++] = (char)(0xE0 | (c >> 12)); out[k++] = (char)(0x80 | ((c >> 6) & 63)); out[k++] = (char)(0x80 | (c & 63)); }
+  }
+  out[k] = 0;
+  return 1;
+}
+
 void tv_fetch(int id, const wchar_t *url, int n)
 {
   wchar_t path[PATH];
+  char u[1024];
   if (from_url(url, n, path)) { answer_file(id, path); return; }
-  wchar_t *u = zcopy(url, n);
-  ihu_log(L"[net] not in this build; asked for %d characters of address", n);
-  reply(id, 0, u ? u : L"", 0, 0, L"в этой тестовой сборке нет сети");
-  if (u) ihu_free(u);
+  if (!to_utf8(url, n, u, sizeof u) || !net_fetch(id, u)) {
+    wchar_t *w = zcopy(url, n);
+    reply(id, 0, w ? w : L"", 0, 0, L"слишком длинный адрес или слишком много запросов");
+    if (w) ihu_free(w);
+  }
+}
+
+/* finished requests of the page, from Qt's thread */
+static void fetch_replies(void)
+{
+  int id, status;
+  char url[1024], err[160];
+  u8 *text;
+  u32 n;
+  while (net_done(&id, &status, url, sizeof url, &text, &n, err, sizeof err)) {
+    wchar_t wu[1024], we[160], *wt = 0;
+    int k = utf8(url, (int)strlen(url), wu), e = utf8(err, (int)strlen(err), we), m = 0;
+    if (k < 0) k = 0;
+    if (e < 0) e = 0;
+    wu[k] = 0; we[e] = 0;
+    if (text) {
+      wt = (wchar_t *)ihu_alloc(((size_t)n + 1) * sizeof(wchar_t));
+      if (wt) { m = utf8((const char *)text, (int)n, wt); if (m < 0) { for (u32 i = 0; i < n; i++) wt[i] = text[i]; m = (int)n; } }
+      os_free(text);
+    }
+    reply(id, text ? 200 : status, wu, wt, m, e ? we : 0);
+    if (wt) ihu_free(wt);
+  }
 }
 
 /* ---- USB sticks: the unit shows each as a folder \UH<number> ---- */
@@ -285,29 +328,99 @@ static void usb_tell(int always)
 
 void tv_usb_scan(void) { usb_tell(1); }
 
-/* ---- what this build does not have yet ---- */
+/* ---- the phone ---- */
 
 void tv_relay(const wchar_t *base, int n, const wchar_t *page, int m)
 {
-  (void)base; (void)n; (void)page; (void)m;
-  static const wchar_t no[] = L"{\"state\":\"error\",\"error\":\"в этой тестовой сборке нет сети\",\"base\":\"\"}";
-  ihu_log(L"[relay] not in this build");
-  tile_set_text("relay", no, (int)ihu_wcslen(no));
+  char b[200], p[300];
+  if (!to_utf8(base, n, b, sizeof b) || !to_utf8(page, m, p, sizeof p)) return;
+  net_relay(b, p);
 }
-void tv_relay_cancel(void) {}
+void tv_relay_cancel(void) { net_relay_cancel(); }
+
+static int relay_told = -1;
+static void relay_tell(void)
+{
+  const char *link, *base, *err;
+  const u8 *plain;
+  u32 n;
+  int state = net_relay_state(&link, &base, &err, &plain, &n);
+  if (state == relay_told) return;
+  relay_told = state;
+  if (state == RELAY_IDLE) return;
+  Buf b = { 0, 0, 0 };
+  wchar_t w[800];
+  int k;
+  puts_(&b, state == RELAY_WAITING ? L"{\"state\":\"waiting\"" : state == RELAY_RECEIVED ? L"{\"state\":\"received\"" : L"{\"state\":\"error\"");
+  k = utf8(link, (int)strlen(link), w); if (k < 0) k = 0; puts_(&b, L",\"link\":"); put_json(&b, w, k);
+  k = utf8(base, (int)strlen(base), w); if (k < 0) k = 0; puts_(&b, L",\"base\":"); put_json(&b, w, k);
+  k = utf8(err, (int)strlen(err), w); if (k < 0) k = 0; puts_(&b, L",\"error\":"); put_json(&b, w, k);
+  if (state == RELAY_RECEIVED && plain) {
+    wchar_t *t = (wchar_t *)ihu_alloc(((size_t)n + 1) * sizeof(wchar_t));
+    int m = t ? utf8((const char *)plain, (int)n, t) : -1;
+    puts_(&b, L",\"payload\":");
+    put_json(&b, t ? t : L"", m > 0 ? m : 0);
+    if (t) ihu_free(t);
+  }
+  puts_(&b, L"}");
+  if (b.p) tile_set_text("relay", b.p, b.n);
+  done(&b);
+}
+
+/* ---- the player ---- */
+
+static struct { int x, y, w, h, picture; } area;
+static int shown = 1;
 
 void tv_play(const wchar_t *url, int n)
 {
-  (void)url;
-  ihu_log(L"[player] asked to play (%d characters of address): no player in this build", n);
-  tile_set_text("playerState", L"noplayer", 8);
+  char u[1024];
+  if (!to_utf8(url, n, u, sizeof u)) { tile_set_text("playerState", L"error", 5); return; }
+  player_play(u);
 }
-void tv_stop(void) { tile_set_text("playerState", L"idle", 4); }
-void tv_pause(int paused) { ihu_log(L"[player] pause %d: no player in this build", paused); }
+void tv_stop(void) { player_stop(); }
+void tv_pause(int paused) { player_pause(paused); }
 
 void tv_video_place(int x, int y, int w, int h, int picture)
 {
   ihu_log(L"[video] place %d,%d %dx%d, picture %d", x, y, w, h, picture);
+  area.x = x; area.y = y; area.w = w; area.h = h; area.picture = picture;
+  player_picture(picture && shown);
+  tile_redraw();
+}
+
+void on_shown(int on)                                  /* the app's window is on the screen or not: no decoder while nobody looks */
+{
+  shown = on;
+  player_picture(area.picture && on);
+}
+
+void on_draw(void)
+{
+  if (shown && area.picture && player_state == PLAYER_PLAYING) picture_draw(area.x, area.y, area.w, area.h);
+}
+
+static int player_told = -1;
+static unsigned detail_beats;
+static void player_tell(void)
+{
+  int s = player_state;
+  if (s != player_told) {
+    static const wchar_t *const names[] = { L"idle", L"loading", L"playing", L"paused", L"error" };
+    player_told = s;
+    tile_set_text("playerState", names[s], (int)ihu_wcslen(names[s]));
+    const char *t = player_trouble();
+    if (s == PLAYER_ERROR && t[0]) LOG("[player] trouble: %s", t);
+  }
+  if (++detail_beats >= 50) {                          /* once a second, for the diagnostics */
+    char d[240];
+    wchar_t w[240];
+    detail_beats = 0;
+    player_detail(d, sizeof d);
+    int k = utf8(d, (int)strlen(d), w);
+    if (k > 0) tile_set_text("playerDetail", w, k);
+  }
+  if (player_frames()) tile_redraw();
 }
 
 void tv_saved(const wchar_t *text, int n)
@@ -352,6 +465,11 @@ void on_start(void)
 
   wsprintfW(path, L"%sdata", tile_base());
   CreateDirectoryW(path, 0);
+  unit_start();
+  net_start();
+  permit_start();
+  video_check();
+  player_start();
   state_path(path);
   wchar_t *stored = read_text(path, &n, &err);           /* first the saved state, then the catalog: the catalog starts the page */
   if (stored) { ihu_log(L"[tv] state given back: %d characters", n); tile_set_text("stored", stored, n); ihu_free(stored); }
@@ -377,4 +495,10 @@ void on_beat(void)
     ihu_log(L"[tv] the page has speed level %d, restricted %d", level, r);
   }
   if (++beats >= 150) { beats = 0; usb_tell(0); }      /* every 3 s: a stick that came or went */
+  permit_beat();
+  fetch_replies();
+  relay_tell();
+  player_tell();
 }
+
+void on_end(void) { player_stop(); permit_stop(); }

@@ -4,11 +4,22 @@
 #
 #   make            build/pkg, the app folder as it lands on the unit
 #   make test       the program in the kit's simulator, and the page in the PC's Qt 6
-#   make vbf        build/car/SensusTV_v<version>.vbf, for Homebrew's "Install from USB"; LETTERS=TA by default
+#   make vbf        build/car/SensusTV_v<version>.vbf, for Homebrew's "Install from USB"; LETTERS=TB by default
 KIT ?= kit
-LETTERS ?= TA
-$(shell rm -rf qml && mkdir -p qml && cp -r ../app/qml/. qml/ && cp ../sources/sources.json qml/sources.json)
+LETTERS ?= TB
+$(shell rm -rf qml && mkdir -p qml/certs && cp -r ../app/qml/. qml/ && cp ../sources/sources.json qml/sources.json && cp third_party/cacert.pem qml/certs/cacert.pem)
+# BearSSL (MIT) for HTTPS, built as Senstream builds it: no system randomness or time of its own, no unaligned access
+BR := third_party/bearssl
+BR_SRC := $(shell find $(BR)/src -name '*.c' | sort)
+BR_FLAGS := -w -DBR_USE_WIN32_RAND=0 -DBR_USE_WIN32_TIME=0 -DBR_USE_UNIX_TIME=0 -DBR_USE_URANDOM=0 -DBR_USE_GETENTROPY=0 -DBR_LE_UNALIGNED=0 -DBR_BE_UNALIGNED=0
+OWN_OBJ := $(patsubst $(BR)/src/%.c,build/br/%.o,$(BR_SRC))
+OWN_CFLAGS := -I$(BR)/inc -Ihost/libc
+TEST_WITH := --with cryptography
 include $(KIT)/app.mk
+
+build/br/%.o: $(BR)/src/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(IHU_CFLAGS) $(BR_FLAGS) -Ihost/libc -I$(BR)/inc -I$(BR)/src -c $< -o $@
 
 build/lzss: ../tools/vbf/lzss.c | build
 	cc -O2 -w -o $@ $<
