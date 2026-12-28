@@ -9,7 +9,7 @@ import sys
 out = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parent / "usb-stick" / "SensusTV" / "demo-epg.xml")
 channels = {
     "DW.de@English": ["Демо: News", "Демо: Business", "Демо: Documentary", "Демо: Culture"],
-    "AlJazeera.qa@English": ["Демо: Newshour", "Демо: Inside Story", "Демо: The Stream", "Демо: Witness"],
+    "DW.de@Russian": ["Демо: Новости", "Демо: Подробности", "Демо: Репортаж", "Демо: Культура"],
     "Russia24.ru": ["Демо: Вести", "Демо: Экономика", "Демо: Погода", "Демо: Интервью"],
 }
 now = datetime.datetime.now(datetime.timezone.utc).replace(minute=0, second=0, microsecond=0)

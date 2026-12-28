@@ -9,6 +9,7 @@ import "js/motion.js" as Motion
 import "js/sources.js" as Sources
 import "js/m3u.js" as M3u
 import "js/xmltv.js" as Xmltv
+import "js/hls.js" as Hls
 import "screens"
 import "components"
 
@@ -71,6 +72,8 @@ Item {
     property var callbacks: ({})
     property var usbInfo: ({ present: false, files: [] })
     property var relayInfo: ({ state: "idle" })
+    property int tuneToken: 0
+    property string quality: ""
 
     readonly property bool pictureAllowed: Motion.pictureAllowed(carRestricted)
     readonly property int currentIndex: indexOfKey(currentKey)
@@ -395,7 +398,30 @@ Item {
         currentKey = ch.key;
         model.last = ch.key;
         save();
-        video.play(ch.url);
+        playChannel(ch);
+    }
+
+    // The unit's decoder takes H.264 up to 1280x720: pick that variant from an HLS master playlist.
+    function playChannel(ch) {
+        tuneToken = tuneToken + 1;
+        var token = tuneToken;
+        quality = "";
+        request("fetch", ch.url, function (r) {
+            if (token !== tuneToken)
+                return;
+            var url = ch.url;
+            if (r.status === 200 && Hls.isMaster(r.text)) {
+                var v = Hls.pick(Hls.variants(r.text, r.url || ch.url));
+                if (v) {
+                    url = v.uri;
+                    quality = v.height ? v.height + "p" : "";
+                    logLine("[player] " + ch.name + ": variant " + v.width + "x" + v.height + " " + v.profile + " " + v.bandwidth);
+                } else {
+                    logLine("[player] " + ch.name + ": no H.264 variant within 1280x720");
+                }
+            }
+            video.play(url);
+        });
     }
 
     function step(delta) {
@@ -457,6 +483,7 @@ Item {
             channelName: root.current ? root.current.name : ""
             programme: root.current ? root.current.now : ""
             hostState: root.playerState
+            quality: root.quality
             onTapped: if (root.full && root.pictureAllowed) root.videoOnly = !root.videoOnly
             onWantsPlay: root.wantsPlay(url)
             onWantsStop: root.wantsStop()

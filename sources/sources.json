@@ -37,7 +37,7 @@
           "group": "Общие",
           "tvgId": "Russia1.ru",
           "url": "https://live.smotrim.ru/vgtrk/0/russia1-hd/index.m3u8",
-          "evidence": "https://smotrim.ru/live/channel/2961"
+          "evidence": "https://smotrim.ru/channel/1"
         },
         {
           "id": "russia-k",
@@ -45,7 +45,7 @@
           "group": "Культура",
           "tvgId": "RussiaK.ru",
           "url": "https://live.smotrim.ru/vgtrk/0/kultura-hd/index.m3u8",
-          "evidence": "https://smotrim.ru/live/channel/4"
+          "evidence": "https://smotrim.ru/channel/4"
         },
         {
           "id": "russia24",
@@ -53,7 +53,7 @@
           "group": "Новости",
           "tvgId": "Russia24.ru",
           "url": "https://live.smotrim.ru/vgtrk/0/russia24-hd/index.m3u8",
-          "evidence": "https://smotrim.ru/live/channel/3"
+          "evidence": "https://smotrim.ru/channel/3"
         }
       ]
     },
@@ -68,7 +68,7 @@
         "ru": "Бесплатный эфир новостных каналов с их собственных серверов.",
         "en": "Free news channels streamed from the broadcasters' own servers."
       },
-      "publisher": "DW, Al Jazeera",
+      "publisher": "Deutsche Welle",
       "homepage": "https://github.com/yapopov-vc/sensus-tv/blob/main/CONTRIBUTING.md",
       "channels": [
         {
@@ -92,17 +92,6 @@
             "dwamdstream102.akamaized.net"
           ],
           "evidence": "https://www.dw.com/en/live-tv/channel-english"
-        },
-        {
-          "id": "aljazeera-en",
-          "name": "Al Jazeera English",
-          "group": "News",
-          "tvgId": "AlJazeera.qa@English",
-          "url": "https://live-hls-apps-aje-fa.getaj.net/AJE/index.m3u8",
-          "officialHosts": [
-            "*.getaj.net"
-          ],
-          "evidence": "https://www.aljazeera.com/live"
         }
       ]
     }

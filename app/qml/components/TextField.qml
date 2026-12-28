@@ -10,7 +10,7 @@ Item {
     property string placeholder: ""
     property bool active: false
     signal activated()
-    height: 80
+    height: 76
 
     Text {
         id: caption
@@ -23,7 +23,7 @@ Item {
         anchors.top: caption.bottom
         anchors.topMargin: 4
         width: parent.width
-        height: 50
+        height: 48
         radius: Theme.radius
         color: Theme.bgRaised
         border.width: field.active ? 2 : 1

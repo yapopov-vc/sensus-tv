@@ -14,6 +14,7 @@ Rectangle {
     property string channelName: ""
     property string programme: ""
     property string hostState: "idle"           // from the host when there is no QML backend
+    property string quality: ""
     readonly property var backend: loader.item
     readonly property string state_: backend ? backend.playerState : hostState
     signal tapped()
@@ -138,8 +139,9 @@ Rectangle {
     Badge {
         anchors.right: parent.right
         anchors.rightMargin: 16
-        y: 16
-        label: area.state_ === "playing" ? "\u25cf LIVE" : ""
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 16
+        label: area.state_ === "playing" ? "\u25cf LIVE" + (area.quality ? "  " + area.quality : "") : ""
         tint: Theme.bad
     }
 }
