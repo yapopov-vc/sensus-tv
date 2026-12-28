@@ -8,6 +8,9 @@ Item {
     property string title: ""
     signal back()
     height: 88
+    z: 1
+    // Qt 5.1 Flickable clip can paint the first line under this bar; keep it opaque and above the page.
+    Rectangle { anchors.fill: parent; color: Theme.bg }
 
     Rectangle {
         id: backButton

@@ -23,6 +23,7 @@ Rectangle {
     property string channelName: ""
     signal back()
     color: Theme.bg
+    clip: true
 
     function hms(t) {
         var d = new Date(t);
@@ -33,9 +34,10 @@ Rectangle {
     PageHeader { id: header; width: parent.width; title: "Диагностика"; onBack: page.back() }
 
     Flickable {
-        anchors.top: header.bottom
-        anchors.bottom: parent.bottom
+        x: 0
+        y: header.height
         width: parent.width
+        height: parent.height - header.height
         contentHeight: column.height + Theme.pad
         clip: true
 
@@ -94,7 +96,7 @@ Rectangle {
             SectionTitle { text: "Последние сигналы" }
             Text {
                 visible: page.events.length === 0
-                text: "Пока ни одного: машина присылает только изменения."
+                text: "Пока ни одного: машина присылает только изменения. Проедьте несколько метров с пассажиром — тогда должны появиться restricted и speed level."
                 color: Theme.textDim
                 font.family: Theme.font
                 font.pixelSize: Theme.sizeSmall

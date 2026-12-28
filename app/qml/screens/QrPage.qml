@@ -14,6 +14,7 @@ Rectangle {
     signal add()
     signal retry()
     color: Theme.bg
+    clip: true
 
     PageHeader { id: header; width: parent.width; title: "Плейлист с телефона"; onBack: page.back() }
 

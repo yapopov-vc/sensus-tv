@@ -13,13 +13,15 @@ Rectangle {
     signal byPhone()
     signal packTapped(string packId)
     color: Theme.bg
+    clip: true
 
     PageHeader { id: header; width: parent.width; title: "Добавить плейлист"; onBack: page.back() }
 
     Flickable {
-        anchors.top: header.bottom
-        anchors.bottom: parent.bottom
+        x: 0
+        y: header.height
         width: parent.width
+        height: parent.height - header.height
         contentHeight: column.height + 2 * Theme.pad
         clip: true
         Column {

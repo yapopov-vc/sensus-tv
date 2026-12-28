@@ -4,6 +4,7 @@ import "../js/theme.js" as Theme
 
 Item {
     id: view
+    clip: true
     property var channels: []           // [{key, name, group, sourceName, favorite, now}]
     property string currentKey: ""
     property string filter: ""          // "" all, "\u2605" favorites, or a group
@@ -41,8 +42,11 @@ Item {
 
     ListView {
         id: chips
+        x: 0
+        y: 0
         width: parent.width
         height: 64
+        z: 1
         orientation: ListView.Horizontal
         spacing: 10
         header: Item { width: Theme.pad - 10; height: 1 }
@@ -58,7 +62,7 @@ Item {
             Text {
                 id: chipText
                 anchors.centerIn: parent
-                text: modelData === "" ? "Все" : modelData
+                text: modelData === "" ? "Все" : modelData === "\u2605" ? "Избр." : modelData
                 color: Theme.text
                 font.family: Theme.font
                 font.pixelSize: Theme.sizeSmall
@@ -70,9 +74,10 @@ Item {
     ListView {
         id: list
         objectName: "channelList"
-        anchors.top: chips.bottom
-        anchors.bottom: parent.bottom
+        x: 0
+        y: chips.height
         width: parent.width
+        height: parent.height - chips.height
         clip: true
         model: view.visibleIndexes()
         delegate: Rectangle {
@@ -122,7 +127,7 @@ Item {
                 color: starArea.pressed ? Theme.bgPressed : "transparent"
                 Text {
                     anchors.centerIn: parent
-                    text: ch.favorite ? "\u2605" : "\u2606"
+                    text: ch.favorite ? "*" : "+"
                     color: ch.favorite ? Theme.warn : Theme.textFaint
                     font.pixelSize: 34
                 }
@@ -136,7 +141,7 @@ Item {
             visible: list.count === 0
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
-            text: view.filter === "\u2605" ? "Нет избранных каналов. Нажмите \u2606 у канала." : "Нет каналов. Добавьте источник на вкладке «Источники»."
+            text: view.filter === "\u2605" ? "Нет избранных каналов. Нажмите + у канала." : "Нет каналов. Добавьте источник на вкладке «Источники»."
             color: Theme.textDim
             font.family: Theme.font
             font.pixelSize: Theme.sizeSmall

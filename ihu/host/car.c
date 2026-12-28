@@ -3,20 +3,28 @@
  * Android Auto+ (aaayd), both GPL-3.0; changed for the sensus-kit host.
  *
  * QVICIFHUInfo in QtVictoriaIF.dll calls the third entry of a listener with the speed level and the "driver restricted" flag.
- * The car tells changes only, not how it stands now: an app opened while driving may not hear of it until the next change. */
+ * Nothing gives the present value, and the car speaks only when it changes: started in a car that stands, an app may hear
+ * nothing until the car has moved. Other HUInfo messages are counted too, so a later test can tell silence from a missed callback. */
 #include "tile.h"
 #include "log.h"
 #include "tv.h"
 
-volatile int car_level = -1, car_restricted = -1, car_reports;
+volatile int car_level = -1, car_restricted = -1, car_reports, car_heard;
 volatile int car_state = CAR_NOT_ASKED;
 
-static void hu_other(void *self, int a, int b) { (void)self; (void)a; (void)b; }
-static void hu_gone(void *self) { (void)self; }
+static void heard(void) { car_heard = car_heard + 1; }
+static void hu_other(void *self, int a, int b)
+{
+  (void)self;
+  heard();
+  ihu_log(L"[car] another HUInfo message: %d %d", a, b);
+}
+static void hu_gone(void *self) { (void)self; heard(); ihu_log(L"[car] HUInfo listener gone"); }
 static void hu_speed(void *self, int level, int r)
 {
   (void)self;
   r = (r & 0xFF) != 0;
+  heard();
   ihu_log(L"[car] speed level %d, restricted %d", level, r);
   car_level = level;
   car_restricted = r;

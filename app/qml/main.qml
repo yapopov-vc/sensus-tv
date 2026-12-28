@@ -528,6 +528,7 @@ Item {
             programme: root.current ? root.current.now : ""
             hostState: root.playerState
             quality: root.quality
+            playerDetail: root.playerDetail
             covered: root.page !== ""
             onTapped: if (root.full && root.pictureAllowed) root.videoOnly = !root.videoOnly
             onWantsPlay: root.wantsPlay(url)
@@ -595,6 +596,7 @@ Item {
             y: tabs.y + tabs.height
             width: parent.width
             height: parent.height - y
+            clip: true
 
             ChannelsView {
                 anchors.fill: parent
