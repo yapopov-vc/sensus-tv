@@ -52,6 +52,8 @@ Item {
     signal wantsRelay(string relayBase, string pageUrl)
     signal cancelRelay()
     signal wantsPlay(string url)
+    signal wantsMaxHeight(int height)
+    signal wantsVariant(int width, int height, int bandwidth)
     signal wantsStop()
     signal wantsPause(int paused)           // int, not bool: the unit's host takes int and QString only
     signal videoPlace(int x, int y, int w, int h, int picture)
@@ -77,6 +79,7 @@ Item {
     property var relayInfo: ({ state: "idle" })
     property int tuneToken: 0
     property string quality: ""
+    property int chosenBandwidth: 0
     property int maxHeight: Hls.DEFAULT_MAX_HEIGHT
     property bool testOverride: Motion.TEST_OVERRIDE_DEFAULT
     property bool testRevealed: false       // the hidden Settings item, shown after a long press on the version
@@ -118,6 +121,7 @@ Item {
             logLine("[car] test override on");
         if (Hls.MAX_HEIGHTS.indexOf(model.maxHeight) >= 0)
             maxHeight = model.maxHeight;
+        wantsMaxHeight(maxHeight);
         started = true;
         loadAll();
         rebuild();
@@ -438,6 +442,7 @@ Item {
             return;
         maxHeight = h;
         model.maxHeight = h;
+        wantsMaxHeight(h);
         save();
         logLine("[player] max height " + h);
         if (current)
@@ -449,6 +454,7 @@ Item {
         tuneToken = tuneToken + 1;
         var token = tuneToken;
         quality = "";
+        chosenBandwidth = 0;
         request("fetch", ch.url, function (r) {
             if (token !== tuneToken)
                 return;
@@ -457,7 +463,9 @@ Item {
                 var v = Hls.choose(Hls.variants(r.text, r.url || ch.url), maxHeight);
                 if (v) {
                     url = v.uri;
-                    quality = v.height ? v.height + "p" : "";
+                    quality = v.width && v.height ? v.width + "x" + v.height : (v.height ? v.height + "p" : "");
+                    chosenBandwidth = v.bandwidth;
+                    wantsVariant(v.width, v.height, v.bandwidth);
                     logLine("[player] " + ch.name + ": variant " + v.width + "x" + v.height + " " + v.profile + " " + v.bandwidth);
                 } else {
                     logLine("[player] " + ch.name + ": no H.264 variant");
@@ -705,6 +713,7 @@ Item {
             testOverride: root.testOverride
             playerState: video.state_
             quality: root.quality
+            chosenBandwidth: root.chosenBandwidth
             maxHeight: root.maxHeight
             carSource: root.carSource
             playerDetail: root.playerDetail

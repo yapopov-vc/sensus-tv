@@ -7,6 +7,8 @@ wantsUsbScan()                  tv_usb_scan
 wantsRelay(QString,QString)     tv_relay
 cancelRelay()                   tv_relay_cancel
 wantsPlay(QString)              tv_play
+wantsMaxHeight(int)             tv_max_height
+wantsVariant(int,int,int)       tv_variant
 wantsStop()                     tv_stop
 wantsPause(int)                 tv_pause
 videoPlace(int,int,int,int,int) tv_video_place

@@ -15,6 +15,7 @@ Rectangle {
     property bool testOverride: false
     property string playerState: ""
     property string quality: ""
+    property int chosenBandwidth: 0
     property int maxHeight: 720
     property string carSource: ""
     property string playerDetail: ""
@@ -79,6 +80,7 @@ Rectangle {
             InfoRow { label: "Канал"; value: page.channelName !== "" ? page.channelName : "—" }
             InfoRow { label: "Состояние"; value: page.playerState + (page.quality ? " \u00b7 " + page.quality : "") }
             InfoRow { label: "Макс. разрешение"; value: page.maxHeight + "p" }
+            InfoRow { label: "Выбранный поток"; value: page.quality !== "" ? page.quality + (page.chosenBandwidth ? " · " + Math.round(page.chosenBandwidth / 1000) + " кбит/с" : "") : "—" }
             Text {
                 width: parent.width
                 visible: page.playerDetail !== ""

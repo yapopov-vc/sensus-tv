@@ -159,8 +159,8 @@ def player():
     """an HLS master over HTTPS: the variant, the segments into the decoder's queue (no decoder in the simulator), AAC into waveOut"""
     bad = net_scene('player', '--state 0.3,4 --signal 1,videoPlace,10,56,748,421,1 --signal 1.2,wantsPlay,https://localhost/stream/master.m3u8 --exit-after 25',
                      ['sim: a rule for one program', '[net] leave for TCP to port 443: 0', 'sim: the way to localhost is asked for',
-                      'certificate checked', '[player] variant 180p', '[player] 3 segments', '[video] a stream of 320x180',
-                      '[sound] waveOutOpen, device 44, 48000 Hz: 0', '[player] the stream has ended'],
+                      'certificate checked', '[player] variant 320x180', '[player] 3 segments', '[video] a stream of 320x180',
+                      '[sound] waveOutOpen, device 44, 48000 Hz: 0', '[player] segment download ', '[player] the stream has ended'],
                      ['AAC frames broken 1', 'TLS failed'])
     log = (app.out / 'player' / 'log.txt').read_text()
     return bad + (['the player never said it was playing'] if 'playerState playing' not in log else [])

@@ -376,10 +376,13 @@ void tv_play(const wchar_t *url, int n)
 {
   char u[1024];
   if (!to_utf8(url, n, u, sizeof u)) { tile_set_text("playerState", L"error", 5); return; }
+  tile_fast(1);
   player_play(u);
 }
-void tv_stop(void) { player_stop(); }
-void tv_pause(int paused) { player_pause(paused); }
+void tv_max_height(int height) { player_max_height(height); }
+void tv_variant(int w, int h, int bw) { player_variant(w, h, bw); }
+void tv_stop(void) { tile_fast(0); player_stop(); }
+void tv_pause(int paused) { tile_fast(!paused); player_pause(paused); }
 
 void tv_video_place(int x, int y, int w, int h, int picture)
 {
@@ -416,8 +419,8 @@ static void player_tell(void)
     if (s == PLAYER_ERROR && t[0]) LOG("[player] trouble: %s", t);
   }
   if (++detail_beats >= 50) {                          /* once a second, for the diagnostics */
-    char d[512];
-    wchar_t w[512];
+    char d[768];
+    wchar_t w[768];
     detail_beats = 0;
     player_detail(d, sizeof d);
     int k = utf8(d, (int)strlen(d), w);
@@ -490,6 +493,11 @@ void on_start(void)
   told_state = car_state;
 }
 
+void on_fast(void)
+{
+  if (player_frames()) tile_redraw();
+}
+
 void on_beat(void)
 {
   if (car_state != told_state || car_heard != told_heard) { told_state = car_state; told_heard = car_heard; tell_car_source(); }
@@ -507,4 +515,4 @@ void on_beat(void)
   player_tell();
 }
 
-void on_end(void) { player_stop(); permit_stop(); }
+void on_end(void) { tile_fast(0); player_stop(); permit_stop(); }

@@ -125,6 +125,7 @@ void picture_draw(int x, int y, int w, int h)
     glBindTexture(TEXTURE_2D, texture[0]);
     if (news) glTexImage2D(TEXTURE_2D, 0, LUMINANCE, pw, ph, 0, LUMINANCE, UNSIGNED_BYTE, luma);
     else if (fresh) glTexSubImage2D(TEXTURE_2D, 0, 0, 0, pw, ph, LUMINANCE, UNSIGNED_BYTE, luma);
+    if (fresh) player_shown();
     if (news) LOG("[picture] %dx%d into %d,%d %dx%d", pw, ph, x, y, w, h);
     tex_w = pw; tex_h = ph;
     glVertexAttribPointer(0, 4, FLOAT, 0, 16, at);

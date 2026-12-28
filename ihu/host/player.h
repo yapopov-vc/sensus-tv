@@ -12,6 +12,9 @@ void player_play(const char *url);                     /* an HLS master or media
 void player_stop(void);
 void player_pause(int paused);
 void player_picture(int on);                           /* the page shows the picture: the car allows it, or the test override, and nothing covers it */
+void player_max_height(int height);                    /* the Settings choice, for a master playlist the host still has to open */
+void player_variant(int w, int h, int bw);             /* what the page chose, for the diagnostics */
+void player_shown(void);                               /* one picture was drawn */
 u32 player_clock(void);                                /* the time in the stream whose picture is due */
 int player_frames(void);                               /* a picture is waiting for its time */
 const char *player_trouble(void);                      /* why it does not play, for the page */
