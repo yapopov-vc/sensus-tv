@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  logic:
+    name: Logic tests and catalog rules
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unit tests (the app's QML JavaScript, run in Node)
+        run: node --test tests/js/*.test.js
+      - name: Qt 5.1 / ES5 compatibility of the app
+        run: node tools/check-qt51.js
+      - name: Catalog rules (offline)
+        run: node tools/check-sources.js
+
+  preview:
+    name: QML lint and desktop preview smoke run
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt 5
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends cmake g++ libssl-dev \
+            qtdeclarative5-dev qtdeclarative5-dev-tools qml-module-qtquick2 qml-module-qtquick-window2 \
+            qtmultimedia5-dev qml-module-qtmultimedia
+      - name: qmllint
+        run: find app preview -name '*.qml' -print0 | xargs -0 /usr/lib/qt5/bin/qmllint
+      - name: Build the preview
+        run: |
+          cmake -S preview -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j4
+      - name: Smoke run (offscreen; fails on any QML warning)
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software   # the runner has no OpenGL
+        run: |
+          python3 preview/make-demo-epg.py
+          ./build/sensus-tv-preview --smoke --state "$RUNNER_TEMP/state.json" --shots "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preview-screenshots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore

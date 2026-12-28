@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The raw car motion signal and what the app decided to play, for in-car tests and bug reports.
+import QtQuick 2.0
+import "../js/theme.js" as Theme
+import "../js/motion.js" as Motion
+import "../components"
+
+Rectangle {
+    id: page
+    property int restricted: -1
+    property int speedLevel: -1
+    property int reports: 0
+    property var events: []
+    property var decision: ({ picture: false, sound: true, reason: "" })
+    property bool testOverride: false
+    property string playerState: ""
+    property string quality: ""
+    property int maxHeight: 720
+    property string channelName: ""
+    signal back()
+    color: Theme.bg
+
+    function hms(t) {
+        var d = new Date(t);
+        function two(n) { return (n < 10 ? "0" : "") + n; }
+        return two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds());
+    }
+
+    PageHeader { id: header; width: parent.width; title: "Диагностика"; onBack: page.back() }
+
+    Flickable {
+        anchors.top: header.bottom
+        anchors.bottom: parent.bottom
+        width: parent.width
+        contentHeight: column.height + Theme.pad
+        clip: true
+
+        Column {
+            id: column
+            x: Theme.pad
+            width: parent.width - 2 * Theme.pad
+            spacing: 4
+
+            SectionTitle { text: "Сигнал машины (QVICIFHUInfo)" }
+            InfoRow { objectName: "rawRestricted"; label: "restricted"; value: Motion.describeRestricted(page.restricted) }
+            InfoRow { label: "speed level"; value: page.speedLevel < 0 ? "—" : String(page.speedLevel) }
+            InfoRow { label: "Сообщений с запуска"; value: String(page.reports) }
+
+            SectionTitle { text: "Решение" }
+            InfoRow {
+                objectName: "decisionPicture"
+                label: "Изображение"
+                value: page.decision.picture ? "показывается" : "скрыто"
+                tint: page.decision.picture ? Theme.good : Theme.warn
+            }
+            InfoRow { label: "Звук"; value: page.decision.sound ? "играет" : "выключен"; tint: Theme.good }
+            InfoRow {
+                label: "Тестовый режим"
+                value: page.testOverride ? "ВКЛЮЧЁН" : "выключен"
+                tint: page.testOverride ? "#ff5fd2" : Theme.text
+            }
+            Text {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: page.decision.reason
+                color: Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.sizeSmall
+            }
+
+            SectionTitle { text: "Плеер" }
+            InfoRow { label: "Канал"; value: page.channelName !== "" ? page.channelName : "—" }
+            InfoRow { label: "Состояние"; value: page.playerState + (page.quality ? " \u00b7 " + page.quality : "") }
+            InfoRow { label: "Макс. разрешение"; value: page.maxHeight + "p" }
+
+            SectionTitle { text: "Последние сигналы" }
+            Text {
+                visible: page.events.length === 0
+                text: "Пока ни одного: машина присылает только изменения."
+                color: Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.sizeSmall
+            }
+            Repeater {
+                model: page.events
+                Text {
+                    width: column.width
+                    text: page.hms(modelData.time) + "   speed level " + modelData.speedLevel + ", restricted " + modelData.restricted
+                    color: index === 0 ? Theme.text : Theme.textDim
+                    font.family: "Monospace"
+                    font.pixelSize: Theme.sizeTiny
+                }
+            }
+        }
+    }
+}

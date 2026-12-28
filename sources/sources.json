@@ -1,0 +1,110 @@
+{
+  "schema": 1,
+  "updated": "2026-12-28",
+  "comment": "Sensus TV source catalog. Only official broadcaster streams or openly licensed content. Rules: CONTRIBUTING.md. Checked by tools/check-sources.js in CI.",
+  "denyHosts": [
+    "freezona.*",
+    "*.freezona.*",
+    "kino.watch",
+    "*.kino.watch",
+    "televizor-24-tochka.ru",
+    "*.televizor-24-tochka.ru",
+    "ott-cdn.ucom.am",
+    "jmp2.uk",
+    "freem3u.xyz"
+  ],
+  "packs": [
+    {
+      "id": "ru-vgtrk",
+      "default": true,
+      "name": {
+        "ru": "ВГТРК — официальные каналы",
+        "en": "VGTRK official channels"
+      },
+      "description": {
+        "ru": "Прямой эфир с официального сайта «Смотрим». Может работать только в России.",
+        "en": "Live streams from the official Smotrim service. May only work inside Russia."
+      },
+      "publisher": "ВГТРК (VGTRK)",
+      "homepage": "https://smotrim.ru",
+      "officialHosts": [
+        "*.smotrim.ru"
+      ],
+      "channels": [
+        {
+          "id": "russia1",
+          "name": "Россия 1",
+          "group": "Общие",
+          "tvgId": "Russia1.ru",
+          "url": "https://live.smotrim.ru/vgtrk/0/russia1-hd/index.m3u8",
+          "evidence": "https://smotrim.ru/channel/1"
+        },
+        {
+          "id": "russia-k",
+          "name": "Россия К",
+          "group": "Культура",
+          "tvgId": "RussiaK.ru",
+          "url": "https://live.smotrim.ru/vgtrk/0/kultura-hd/index.m3u8",
+          "evidence": "https://smotrim.ru/channel/4"
+        },
+        {
+          "id": "russia24",
+          "name": "Россия 24",
+          "group": "Новости",
+          "tvgId": "Russia24.ru",
+          "url": "https://live.smotrim.ru/vgtrk/0/russia24-hd/index.m3u8",
+          "evidence": "https://smotrim.ru/channel/3"
+        }
+      ]
+    },
+    {
+      "id": "intl-public",
+      "default": false,
+      "name": {
+        "ru": "Международные публичные вещатели",
+        "en": "International public broadcasters"
+      },
+      "description": {
+        "ru": "Бесплатный эфир новостных каналов с их собственных серверов. CGTN Русский отдаёт только 1080p.",
+        "en": "Free news channels streamed from the broadcasters' own servers. CGTN Russian is 1080p only."
+      },
+      "publisher": "Deutsche Welle, CGTN",
+      "homepage": "https://github.com/yapopov-vc/sensus-tv/blob/main/CONTRIBUTING.md",
+      "channels": [
+        {
+          "id": "dw-ru",
+          "name": "DW Русский",
+          "group": "Новости",
+          "tvgId": "DW.de@Russian",
+          "url": "https://dwamdstream110.akamaized.net/hls/live/2017971/dwstream110/master.m3u8",
+          "officialHosts": [
+            "dwamdstream110.akamaized.net"
+          ],
+          "evidence": "https://www.dw.com/ru/live-tv/channel-russian"
+        },
+        {
+          "id": "dw-en",
+          "name": "DW English",
+          "group": "News",
+          "tvgId": "DW.de@English",
+          "url": "https://dwamdstream102.akamaized.net/hls/live/2015525/dwstream102/master.m3u8",
+          "officialHosts": [
+            "dwamdstream102.akamaized.net"
+          ],
+          "evidence": "https://www.dw.com/en/live-tv/channel-english"
+        },
+        {
+          "id": "cgtn-ru",
+          "name": "CGTN Русский",
+          "group": "Новости",
+          "tvgId": "CGTNRussian.cn",
+          "url": "https://russian-liveali.cgtn.com/hls/LSvexABhNipibK5KRuUkvHZ7220802LSTeze9o8tdFXMHsb1VosgoT220802cd/playlist.m3u8",
+          "officialHosts": [
+            "*.cgtn.com"
+          ],
+          "evidence": "https://russian.cgtn.com"
+        }
+      ]
+    }
+  ]
+}

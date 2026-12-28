@@ -1,0 +1,143 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Sensus TV: send a playlist from a phone to the car. Opened from the QR code on the car's screen.
+     The one-time channel name and AES-256 key are in the URL fragment (#name.key), which is never sent
+     to any server. The playlist is encrypted here (AES-GCM) and passed through a Piping Server, where
+     the car is waiting; the relay only sees ciphertext. -->
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Sensus TV — плейлист в машину</title>
+<style>
+  :root { color-scheme: dark; --bg: #0d0d0d; --raised: #1a1a1a; --line: #333; --text: #f2f2f2; --dim: #a3a3a3; --accent: #3b8de0; --bad: #e05a4f; --good: #4fbf7a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 520px; margin: 0 auto; padding: 24px 20px 48px; }
+  h1 { font-size: 26px; font-weight: 500; margin: 8px 0 4px; }
+  p.lead { color: var(--dim); margin: 0 0 24px; }
+  label { display: block; color: var(--dim); font-size: 14px; margin: 18px 0 6px; }
+  input[type=url], input[type=text] { width: 100%; padding: 14px; font-size: 17px; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
+  input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+  .or { text-align: center; color: var(--dim); margin: 22px 0 4px; font-size: 14px; }
+  .file { display: block; padding: 14px; border: 1px dashed var(--line); border-radius: 8px; color: var(--dim); text-align: center; cursor: pointer; }
+  .file input { display: none; }
+  button { width: 100%; margin-top: 28px; padding: 16px; font-size: 18px; color: #fff; background: var(--accent); border: 0; border-radius: 8px; }
+  button:disabled { opacity: .5; }
+  #status { margin-top: 18px; min-height: 1.5em; }
+  #status.bad { color: var(--bad); } #status.good { color: var(--good); }
+  .note { color: var(--dim); font-size: 13px; margin-top: 28px; border-top: 1px solid var(--line); padding-top: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Sensus TV</h1>
+  <p class="lead">Плейлист в машину. Машина ждёт на экране с QR-кодом.</p>
+
+  <form id="form" autocomplete="off">
+    <label for="url">Адрес плейлиста (M3U, M3U8)</label>
+    <input id="url" type="url" inputmode="url" placeholder="https://…/playlist.m3u">
+
+    <div class="or">или</div>
+    <label class="file" id="fileLabel">Выбрать файл M3U на телефоне (до 5 МБ)<input id="file" type="file" accept=".m3u,.m3u8,audio/x-mpegurl,application/vnd.apple.mpegurl,text/plain"></label>
+
+    <label for="epg">Программа передач XMLTV (необязательно)</label>
+    <input id="epg" type="url" inputmode="url" placeholder="https://…/epg.xml">
+
+    <label for="name">Название (необязательно)</label>
+    <input id="name" type="text" maxlength="60" placeholder="Мой плейлист">
+
+    <button id="send" type="submit">Отправить в машину</button>
+    <div id="status" role="status"></div>
+  </form>
+
+  <p class="note">Данные шифруются на телефоне (AES-256-GCM) ключом из QR-кода и проходят через ретранслятор
+    (<span id="relay"></span>), который видит только зашифрованный текст. Добавляйте только легальные источники:
+    за плейлист отвечаете вы. Исходный код: <a href="https://github.com/yapopov-vc/sensus-tv" style="color:var(--accent)">github.com/yapopov-vc/sensus-tv</a> (GPL-3.0-or-later).</p>
+</main>
+<script>
+'use strict';
+const MAX_FILE = 5 * 1024 * 1024;
+const $ = (id) => document.getElementById(id);
+
+function b64urlToBytes(s) {
+  s = s.replace(/-/g, '+').replace(/_/g, '/');
+  while (s.length % 4) s += '=';
+  return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+}
+
+function session() {
+  const parts = decodeURIComponent(location.hash.slice(1)).split('.');
+  if (parts.length < 2 || !/^[a-z0-9-]{8,64}$/.test(parts[0])) return null;
+  const key = b64urlToBytes(parts[1]);
+  if (key.length !== 32) return null;
+  let relay = 'https://ppng.io';
+  if (parts[2]) {
+    relay = new TextDecoder().decode(b64urlToBytes(parts[2]));
+    if (!/^https:\/\/[^/?#]+(\/[^?#]*)?$/.test(relay)) return null;
+  }
+  return { name: parts[0], key, relay: relay.replace(/\/$/, '') };
+}
+
+function status(text, kind) {
+  $('status').textContent = text;
+  $('status').className = kind || '';
+}
+
+async function encrypt(keyBytes, text) {
+  const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(text)));
+  const out = new Uint8Array(iv.length + ct.length);
+  out.set(iv, 0);
+  out.set(ct, iv.length);
+  return out;
+}
+
+const s = session();
+$('relay').textContent = s ? new URL(s.relay).host : '—';
+if (!s) {
+  status('Ссылка неполная. Отсканируйте QR-код на экране машины ещё раз.', 'bad');
+  $('send').disabled = true;
+}
+$('file').addEventListener('change', () => {
+  const f = $('file').files[0];
+  $('fileLabel').firstChild.textContent = f ? `Файл: ${f.name}` : 'Выбрать файл M3U на телефоне (до 5 МБ)';
+});
+
+$('form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  if (!s) return;
+  const url = $('url').value.trim();
+  const file = $('file').files[0];
+  const payload = { v: 1, name: $('name').value.trim(), epg: $('epg').value.trim() };
+  if (file) {
+    if (file.size > MAX_FILE) return status('Файл больше 5 МБ.', 'bad');
+    payload.kind = 'm3u-text';
+    payload.text = await file.text();
+    payload.fileName = file.name;
+  } else if (/^https?:\/\/\S+$/i.test(url)) {
+    payload.kind = 'm3u-url';
+    payload.url = url;
+  } else {
+    return status('Вставьте адрес плейлиста или выберите файл.', 'bad');
+  }
+  $('send').disabled = true;
+  status('Шифрую и отправляю…');
+  try {
+    const body = await encrypt(s.key, JSON.stringify(payload));
+    const res = await fetch(`${s.relay}/${encodeURIComponent(s.name)}`, {
+      method: 'POST', body, headers: { 'Content-Type': 'application/octet-stream' },
+    });
+    if (!res.ok) throw new Error(`ретранслятор ответил ${res.status}`);
+    status('Отправлено. Подтвердите добавление на экране машины.', 'good');
+  } catch (e) {
+    $('send').disabled = false;
+    status(`Не получилось: ${e.message}. Машина должна показывать QR-код.`, 'bad');
+  }
+});
+</script>
+</body>
+</html>
