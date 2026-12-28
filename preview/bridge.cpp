@@ -13,6 +13,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QQuickItem>
+#include <QQuickItemGrabResult>
 #include <QQuickWindow>
 #include <QRandomGenerator>
 #include <QUrl>
@@ -269,7 +270,18 @@ QString Bridge::shot(const QString &name)
     m_shots++;
     QString path = QStringLiteral("%1/%2-%3.png").arg(m_options.shotsDir).arg(m_shots, 2, 10, QChar('0')).arg(name);
     QImage image = m_window->grabWindow();
-    image.save(path);
-    log("[shot] " + path);
+    if (!image.isNull() && image.save(path)) {
+        log("[shot] " + path);
+        return path;
+    }
+    // The software scene graph (CI) cannot grab the window synchronously.
+    QSharedPointer<QQuickItemGrabResult> grab = m_window->contentItem()->grabToImage();
+    if (!grab) {
+        log("[shot] failed " + path);
+        return QString();
+    }
+    connect(grab.data(), &QQuickItemGrabResult::ready, this, [this, grab, path]() {
+        log(grab->saveToFile(path) ? "[shot] " + path : "[shot] failed " + path);
+    });
     return path;
 }
