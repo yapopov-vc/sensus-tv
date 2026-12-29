@@ -8,7 +8,27 @@
 
 const wchar_t *g_data;
 static wchar_t data_dir[300];
-void *(*copy_fast)(void *, const void *, size_t) = memcpy;
+/* crt0's memcpy copies one byte at a time. A 1024x576 NV12 picture is 884736 bytes, and that copy
+ * took 272 ms on the car. Words, when both sides are aligned, are the same copy in a quarter of the loads. */
+static void *copy_words(void *d, const void *s, size_t n)
+{
+  u8 *dst = d;
+  const u8 *src = s;
+  if (!(((uintptr_t)dst | (uintptr_t)src) & 3)) {
+    u32 *dw = (u32 *)dst;
+    const u32 *sw = (const u32 *)src;
+    while (n >= 16) {
+      dw[0] = sw[0]; dw[1] = sw[1]; dw[2] = sw[2]; dw[3] = sw[3];
+      dw += 4; sw += 4; n -= 16;
+    }
+    while (n >= 4) { *dw++ = *sw++; n -= 4; }
+    dst = (u8 *)dw;
+    src = (const u8 *)sw;
+  }
+  while (n--) *dst++ = *src++;
+  return d;
+}
+void *(*copy_fast)(void *, const void *, size_t) = copy_words;
 
 /* ---- the log ---- */
 void log_line(int level, const char *f, ...)

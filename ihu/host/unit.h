@@ -58,6 +58,7 @@ enum { VIDEO_FINE, VIDEO_BROKEN, VIDEO_HELD };
 extern volatile int video_state;
 const u8 *video_take(u32 ms, const u8 **uv, int *w, int *h, int *fresh);
 void video_counts(u32 *shown, u32 *skipped, u32 *dropped);
+u32 video_copy_ms(void);                               /* the last copy of a picture out of the decoder */
 void frames_wake(HANDLE event);
 void frames_want(int on);
 void frames_live(int on);

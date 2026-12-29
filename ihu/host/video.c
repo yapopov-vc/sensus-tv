@@ -19,6 +19,8 @@ static HANDLE work, room, state_event, filled_event;
 volatile int video_state;
 
 static volatile int picture_mode, taking;              /* taking: the picture thread has a buffer of the decoder in its hands */
+static u32 copy_ms;                                    /* the last copy out of the decoder, for the diagnostics */
+u32 video_copy_ms(void) { return copy_ms; }
 
 /* the times of the pictures that are inside the decoder. They go in in the order of the stream and come out in the order they are shown, so
  * the next one out has the smallest */
@@ -317,7 +319,7 @@ static void keep(const omx_buffer *b)
 {
   const u32 *p = port[1];
   u32 line = p[14], lines = p[15] ? p[15] : p[13], w = (u32)now.w, h = (u32)now.h, t = GetTickCount();
-  static u32 most, sum, count;
+  static u32 most, sum, count, told;
   if (!line) line = (w + 31) & ~31u;
   if (b->room && line * lines + line * h / 2 > b->room) { LOGE("[video] a picture smaller than it should be: %u bytes, row %u, rows %u", b->room, line, lines); return; }
   u8 *placed = frames_place((int)w, (int)h);
@@ -325,14 +327,19 @@ static void keep(const omx_buffer *b)
   const u8 *y = b->data + b->offset, *uv = y + line * lines;
   u8 *o = placed;
   t = GetTickCount();
-  for (u32 i = 0; i < h; i++, y += line, o += w) copy_fast(o, y, w);
-  for (u32 i = 0; i < h / 2; i++, uv += line, o += w) copy_fast(o, uv, w);
+  if (line == w && lines == h) copy_fast(o, y, w * h * 3 / 2);     /* the car's 1024x576 buffer is packed: one copy */
+  else {
+    for (u32 i = 0; i < h; i++, y += line, o += w) copy_fast(o, y, w);
+    for (u32 i = 0; i < h / 2; i++, uv += line, o += w) copy_fast(o, uv, w);
+  }
   t = GetTickCount() - t;
+  copy_ms = t;
   u32 ms = time_out((u32)(((u64)b->time_hi << 32 | b->time_lo) >> 3) / 125u);
   if (picture_mode) frames_commit(ms, (int)w, (int)h);
   if (t > most) most = t;
   sum += t;
-  if (++count == 300) { LOGD("[video] taking a picture over: %u ms on average, %u at most", sum / 300, most); count = sum = most = 0; }
+  if (!told) { told = 1; LOG("[video] taking a picture over: %u ms", t); }
+  if (++count == 300) { LOG("[video] taking a picture over: %u ms on average, %u at most", sum / 300, most); count = sum = most = 0; }
 }
 
 static DWORD taker(void *unused)

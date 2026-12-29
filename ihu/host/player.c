@@ -421,9 +421,9 @@ void player_detail(char *out, int cap)
   const char *v = !picture_on ? "не показывается" : video_state == VIDEO_HELD ? "декодер не тронут после сбоя" : video_state == VIDEO_BROKEN ? "декодер не работает" : video_on ? "декодер работает" : "ждёт";
   const char *s = sound_state == SOUND_ON ? "играет" : sound_state == SOUND_REFUSED ? "машина не дала звук" : sound_state == SOUND_TAKEN ? "звук забран" : sound_state == SOUND_ASKING ? "запрошен" : "нет";
   const char *where = step[0] ? step : "нет";
-  fmt(out, cap, "шаг: %s; HTTP %d; плейлист %s; сегментов %u (начато %u); байт %u; сегмент %u мс; вариант %dx%d %d бит/с; декодер %dx%d; кадров/с %u; видео: %s, кадров %u (пропущено %u, ряд сброшено %u, в декодер %u, сброшено %u); звук: %s, кадров AAC %u (ошибок %u)%s%s",
+  fmt(out, cap, "шаг: %s; HTTP %d; плейлист %s; сегментов %u (начато %u); байт %u; сегмент %u мс; вариант %dx%d %d бит/с; декодер %dx%d; кадров/с %u; видео: %s, кадров %u (пропущено %u, ряд сброшено %u, в декодер %u, сброшено %u); копия %u мс; звук: %s, кадров AAC %u (ошибок %u)%s%s",
       where, last_http, playlist_ok ? "есть" : "нет", segments_read, segments_begun, bytes_read, segment_ms,
       chosen_w, chosen_h, chosen_bw, decoder_w, decoder_h, shown_rate,
-      v, shown, skipped, row_drops, video_pushed, video_drops, s, audio_frames, aac_bad,
+      v, shown, skipped, row_drops, video_pushed, video_drops, video_copy_ms(), s, audio_frames, aac_bad,
       trouble[0] ? "; " : "", trouble[0] ? trouble : "");
 }
