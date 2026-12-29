@@ -54,7 +54,6 @@ int video_push(const u8 *p, u32 n, u32 ms, int key);
 void video_stop(void);
 int video_ready(void);
 int video_due(u32 ms);
-#define VIDEO_LATE_MS 160                              /* a picture this far behind the sound is not copied or shown */
 enum { VIDEO_FINE, VIDEO_BROKEN, VIDEO_HELD };
 extern volatile int video_state;
 const u8 *video_take(u32 ms, const u8 **uv, int *w, int *h, int *fresh);
@@ -67,9 +66,6 @@ void frames_reset(void);
 int frames_queued(void);
 int frames_peek(const u8 **p, u32 *n, u32 *ms, int *key);
 void frames_pop(void);
-int frames_catch_up(u32 clock, u32 late_ms);           /* drop late queued pictures up to a later key picture */
-int frames_shown(void);                                /* a picture has been taken for the screen */
-void frames_left_out(void);                            /* a decoded picture was not copied, because it was already late */
 u8 *frames_place(int w, int h);
 void frames_commit(u32 ms, int w, int h);
 u32 frames_decoded(void);

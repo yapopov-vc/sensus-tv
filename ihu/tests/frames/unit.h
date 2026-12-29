@@ -29,11 +29,7 @@ void frames_reset(void);
 int frames_queued(void);
 int video_ready(void);
 int video_due(unsigned ms);
-#define VIDEO_LATE_MS 160
 const unsigned char *video_take(unsigned ms, const unsigned char **uv, int *w, int *h, int *fresh);
 void video_counts(unsigned *shown, unsigned *skipped, unsigned *dropped);
-int frames_peek(const unsigned char **p, unsigned *n, unsigned *ms, int *key);
-void frames_pop(void);
-int frames_catch_up(unsigned clock, unsigned late_ms);
 unsigned char *frames_place(int w, int h);
 void frames_commit(unsigned ms, int w, int h);
