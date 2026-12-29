@@ -71,5 +71,30 @@ int main(void)
   luma = video_take(1040, &uv, &w, &h, &fresh);
   check("the due picture is the one uploaded", luma && fresh && luma[0] == 10);
 
+  frames_reset();
+  frames_want(1);
+  frames_live(1);
+  put(1000, 1);
+  luma = video_take(1000, &uv, &w, &h, &fresh);
+  check("a picture on the clock is shown", luma && fresh && luma[0] == 1);
+  put(1040, 2);
+  put(1080, 3);
+  put(1120, 4);
+  luma = video_take(1120, &uv, &w, &h, &fresh);
+  video_counts(&shown, &skipped, &dropped);
+  check("several late pictures: the newest due picture is shown", luma && fresh && luma[0] == 4);
+  check("several late pictures: the older ones are skipped", skipped == 2 && video_ready() == 0);
+
+  frames_reset();
+  frames_want(1);
+  frames_live(1);
+  put(1000, 1);
+  video_take(1000, &uv, &w, &h, &fresh);
+  put(1040, 2);
+  luma = video_take(1200, &uv, &w, &h, &fresh);
+  video_counts(&shown, &skipped, &dropped);
+  check("one late picture waiting is the newest due picture, and it is shown", luma && fresh && luma[0] == 2);
+  check("one late picture waiting leaves no older waiting picture to skip", skipped == 0);
+
   return bad ? 1 : 0;
 }

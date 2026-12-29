@@ -154,10 +154,23 @@ int video_due(u32 ms)
 const u8 *video_take(u32 ms, const u8 **uv, int *w, int *h, int *fresh)
 {
   const u8 *r = 0;
+  u32 newest = 0;
+  int steps = 0;
   *fresh = 0;
   if (!ready) return 0;
   lock_in(&lk);
-  for (int steps = 0; waiting() && (!any_seen || (int)(row_of[(seen + 1) % PICTURES].ms - ms) <= 0); steps++) { seen++; any_seen = 1; *fresh = 1; if (steps) skipped++; }
+  /* The newest picture whose time has come is the one to show. Older waiting pictures are skipped,
+   * including when only one late picture is waiting: that one is the newest due picture. */
+  if (!any_seen && waiting()) newest = seen + 1;
+  else for (u32 i = seen + 1; i < made; i++) {
+    if ((int)(row_of[i % PICTURES].ms - ms) > 0) break;
+    newest = i;
+  }
+  if (newest) {
+    for (; seen < newest; seen++, steps++) if (steps) skipped++;
+    any_seen = 1;
+    *fresh = 1;
+  }
   if (any_seen) { r = row_of[seen % PICTURES].p; *w = pic_w; *h = pic_h; *uv = r + pic_w * pic_h; }
   lock_out(&lk);
   return r;
