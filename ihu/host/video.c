@@ -7,7 +7,7 @@
  *
  *   player -> queue -> [decoder thread] -> OMX -> [picture thread]: copy -> row of pictures -> the drawing thread
  *
- * When the row is full everything before it waits. The parameter numbers and structures were read out of the unit's DLLs.
+ * When the row is full the oldest waiting picture is dropped and the decoder buffer goes back. The parameter numbers and structures were read out of the unit's DLLs.
  * Structures are arrays of 32-bit words here. */
 #include "unit.h"
 
@@ -18,19 +18,7 @@ static lock lk;
 static HANDLE work, room, state_event, filled_event;
 volatile int video_state;
 
-/* ---- the queue from the player ---- */
-#define SLOTS 64                                       /* 2.5 s at 25 pictures a second */
-static struct { u8 *p; u32 n, cap, ms; int key; } slot[SLOTS];
-static u32 slot_in, slot_out;
-
-/* ---- the row of pictures: `seen` is on the screen, those after it up to `made` wait ---- */
-#define PICTURES 6
-static struct { u8 *p; u32 ms; } row_of[PICTURES];
-static u32 row_room, made, seen, any_seen, decoded, skipped;
-static int pic_w, pic_h;
 static volatile int picture_mode, taking;              /* taking: the picture thread has a buffer of the decoder in its hands */
-#define waiting() (made - seen - 1)
-static int row_full(void) { return made - seen >= PICTURES; }
 
 /* the times of the pictures that are inside the decoder. They go in in the order of the stream and come out in the order they are shown, so
  * the next one out has the smallest */
@@ -53,28 +41,6 @@ static u32 time_out(u32 told)                          /* told: what the decoder
   }
   lock_out(&lk);
   return r;
-}
-
-int video_push(const u8 *p, u32 n, u32 ms, int key)
-{
-  int ok = 0;
-  lock_in(&lk);
-  if (!wanted) ok = 1;                                 /* nobody will see it */
-  else if (slot_in - slot_out < SLOTS) {
-    u32 i = slot_in % SLOTS;
-    ok = 1;
-    if (slot[i].cap < n) {
-      u32 cap = (n + 16384) & ~16383u;
-      if (slot[i].p) ihu_free(slot[i].p);
-      slot[i].p = ihu_alloc(cap);
-      slot[i].cap = slot[i].p ? cap : 0;
-    }
-    if (slot[i].cap >= n) { copy_fast(slot[i].p, p, n); slot[i].n = n; slot[i].ms = ms; slot[i].key = key; slot_in++; }
-    else LOGE("[video] no memory for a picture of %u bytes", n);
-  }
-  lock_out(&lk);
-  SetEvent(work);
-  return ok;
 }
 
 enum { STATE_LOADED = 1, STATE_IDLE = 2, STATE_RUN = 3, CMD_STATE = 0 };
@@ -151,6 +117,7 @@ static int shut(void)
   if (at_state == STATE_RUN && !go_to(STATE_IDLE, "idle")) reached(STATE_IDLE, "idle");
   if (at_state == STATE_IDLE) go_to(STATE_LOADED, "loaded");
   lock_in(&lk); picture_mode = 0; lock_out(&lk);
+  frames_live(0);
   for (u32 t = GetTickCount(); taking; Sleep(1)) if (GetTickCount() - t > 1000) { LOGE("[video] the picture thread does not let go of a buffer"); break; }
   for (int i = 0; i < MOST; i++) {
     if (in_all[i]) dec->release(dec, first_port, in_all[i]);
@@ -216,6 +183,7 @@ static int open_decoder(int w, int h)
   if (!reached(STATE_IDLE, "idle")) return 0;
   if (go_to(STATE_RUN, "running") || !reached(STATE_RUN, "running")) return 0;
   lock_in(&lk); picture_mode = 1; lock_out(&lk);
+  frames_live(1);
   for (u32 i = 0; i < port[1][4]; i++) {
     int r = dec->fill(dec, out_all[i]);
     if (r) { LOGE("[video] giving output buffer %u: %x", i, r); return 0; }
@@ -228,7 +196,7 @@ static omx_buffer *free_input(int turn)
 {
   for (u32 t = GetTickCount(); GetTickCount() - t < 1000 && turn == asked; ) {
     omx_buffer *b = 0;
-    lock_in(&lk); if (in_got != in_put) b = in_free[in_got++ % MOST]; if (row_full()) t = GetTickCount(); lock_out(&lk);
+    lock_in(&lk); if (in_got != in_put) b = in_free[in_got++ % MOST]; lock_out(&lk);
     if (b) return b;
     WaitForSingleObject(room, 50);
   }
@@ -310,34 +278,35 @@ static DWORD decoder(void *unused)
       if (!hold) mark(0);
       open = bad = again = 0;
     }
-    if (open > 0 && marked && decoded - before >= 30 && GetTickCount() - opened > 5000) mark(0);
-    if (open > 0 && fed >= 10 && decoded == before && GetTickCount() - opened > 6000) {
+    if (open > 0 && marked && frames_decoded() - before >= 30 && GetTickCount() - opened > 5000) mark(0);
+    if (open > 0 && fed >= 10 && frames_decoded() == before && GetTickCount() - opened > 6000) {
       LOGE("[video] %u pictures went in and none has come out", fed);
       open = -1; video_state = VIDEO_BROKEN; shut(); mark(0);
     }
     while (wanted && turn == asked) {
-      u32 i, have;
-      lock_in(&lk); have = slot_in - slot_out; i = slot_out % SLOTS; lock_out(&lk);
-      if (!have) break;
-      /* the slot is ours until slot_out moves on */
-      if (!open && slot[i].key && !hold) {
+      const u8 *p;
+      u32 n, ms;
+      int key;
+      if (!frames_peek(&p, &n, &ms, &key)) break;
+      /* the slot is ours until frames_pop */
+      if (!open && key && !hold) {
         lock_in(&lk); now = want; insides = 0; lock_out(&lk);
         marked = 0; mark(1);
-        opened = GetTickCount(); before = decoded;
+        opened = GetTickCount(); before = frames_decoded();
         open = open_decoder(now.w, now.h) ? 1 : -1;
         if (open < 0) { LOGE("[video] there will be no picture"); video_state = VIDEO_BROKEN; shut(); mark(0); }
       }
       if (open > 0) {
-        if (fed < 3) { char h[80]; LOGD("[video] picture %u, %u bytes, time %u: %s", fed, slot[i].n, slot[i].ms, hex_text(h, sizeof h, slot[i].p, slot[i].n, 16)); }
-        if (give(slot[i].p, slot[i].n, slot[i].ms, turn)) bad = 0; else if (turn == asked) bad++;
+        if (fed < 3) { char h[80]; LOGD("[video] picture %u, %u bytes, time %u: %s", fed, n, ms, hex_text(h, sizeof h, p, n, 16)); }
+        if (give(p, n, ms, turn)) bad = 0; else if (turn == asked) bad++;
         if (bad > 3 || broken > 20) {
           shut(); bad = 0;
           if (++again > 5) { LOGE("[video] the decoder fails again and again"); open = -1; video_state = VIDEO_BROKEN; mark(0); }
           else { LOGE("[video] the decoder is started anew, at the next picture that allows it"); open = 0; }
         }
       }
-      lock_in(&lk); if (turn == asked) slot_out++; lock_out(&lk);
-      if (open > 0 && marked && decoded - before >= 30 && GetTickCount() - opened > 5000) mark(0);
+      if (turn == asked) frames_pop();
+      if (open > 0 && marked && frames_decoded() - before >= 30 && GetTickCount() - opened > 5000) mark(0);
     }
   }
   return 0;
@@ -347,33 +316,20 @@ static DWORD decoder(void *unused)
 static void keep(const omx_buffer *b)
 {
   const u32 *p = port[1];
-  u32 line = p[14], lines = p[15] ? p[15] : p[13], w = (u32)now.w, h = (u32)now.h, need = w * h * 3 / 2, t = GetTickCount();
+  u32 line = p[14], lines = p[15] ? p[15] : p[13], w = (u32)now.w, h = (u32)now.h, t = GetTickCount();
   static u32 most, sum, count;
   if (!line) line = (w + 31) & ~31u;
   if (b->room && line * lines + line * h / 2 > b->room) { LOGE("[video] a picture smaller than it should be: %u bytes, row %u, rows %u", b->room, line, lines); return; }
-  if (row_room < need) {
-    lock_in(&lk);
-    any_seen = 0; seen = made - 1; row_room = need;
-    for (int i = 0; i < PICTURES; i++) if (!(row_of[i].p = ihu_alloc(need))) row_room = 0;     /* the old ones are left: one may be on its way to the screen */
-    lock_out(&lk);
-    if (!row_room) { LOGE("[video] no memory for pictures"); return; }
-  }
-  for (;;) {                                           /* until there is a place in the row */
-    lock_in(&lk); int full = row_full(); lock_out(&lk);
-    if (!full) break;
-    if (!picture_mode) return;
-    Sleep(4);
-  }
+  u8 *placed = frames_place((int)w, (int)h);
+  if (!placed) return;
   const u8 *y = b->data + b->offset, *uv = y + line * lines;
-  u8 *o = row_of[made % PICTURES].p;
+  u8 *o = placed;
   t = GetTickCount();
   for (u32 i = 0; i < h; i++, y += line, o += w) copy_fast(o, y, w);
   for (u32 i = 0; i < h / 2; i++, uv += line, o += w) copy_fast(o, uv, w);
   t = GetTickCount() - t;
   u32 ms = time_out((u32)(((u64)b->time_hi << 32 | b->time_lo) >> 3) / 125u);
-  lock_in(&lk);
-  if (picture_mode) { pic_w = (int)w; pic_h = (int)h; row_of[made % PICTURES].ms = ms; made++; decoded++; }
-  lock_out(&lk);
+  if (picture_mode) frames_commit(ms, (int)w, (int)h);
   if (t > most) most = t;
   sum += t;
   if (++count == 300) { LOGD("[video] taking a picture over: %u ms on average, %u at most", sum / 300, most); count = sum = most = 0; }
@@ -405,43 +361,23 @@ static DWORD taker(void *unused)
   return 0;
 }
 
-/* ---- for the drawing thread and the player ---- */
-int video_ready(void) { int r = 0; if (work) { lock_in(&lk); r = (int)waiting(); lock_out(&lk); } return r; }
-int video_due(u32 ms)
-{
-  int r = 0;
-  if (!work) return 0;
-  lock_in(&lk); r = waiting() && (!any_seen || (int)(row_of[(seen + 1) % PICTURES].ms - ms) <= 0); lock_out(&lk);
-  return r;
-}
-
-const u8 *video_take(u32 ms, const u8 **uv, int *w, int *h, int *fresh)
-{
-  const u8 *r = 0;
-  *fresh = 0;
-  if (!work) return 0;
-  lock_in(&lk);
-  for (int steps = 0; waiting() && (!any_seen || (int)(row_of[(seen + 1) % PICTURES].ms - ms) <= 0); steps++) { seen++; any_seen = 1; *fresh = 1; if (steps) skipped++; }
-  if (any_seen) { r = row_of[seen % PICTURES].p; *w = pic_w; *h = pic_h; *uv = r + pic_w * pic_h; }
-  lock_out(&lk);
-  return r;
-}
-void video_counts(u32 *shown, u32 *left_out) { *shown = decoded - skipped; *left_out = skipped; }
-
 void video_start(int w, int h)
 {
   if (!work) {
     lock_init(&lk);
-    made = 1;
     room = CreateEventW(0, 0, 0, 0); state_event = CreateEventW(0, 0, 0, 0); filled_event = CreateEventW(0, 0, 0, 0); work = CreateEventW(0, 0, 0, 0);
+    frames_wake(work);
     thread_start("decoder", decoder, 0, 256 * 1024, 246);
     thread_start("pictures", taker, 0, 128 * 1024, 246);
   }
   LOG("[video] a stream of %dx%d", w, h);
   lock_in(&lk);
   want.w = w; want.h = h;
-  slot_out = slot_in; seen = made - 1; any_seen = 0; decoded = skipped = 0; wanted = 1; asked++;
+  wanted = 1; asked++;
   lock_out(&lk);
+  frames_reset();
+  frames_want(1);
+  frames_live(picture_mode);
   if (!hold) video_state = VIDEO_FINE;
   SetEvent(work);
 }
@@ -449,6 +385,8 @@ void video_start(int w, int h)
 void video_stop(void)
 {
   if (!work || !wanted) return;
-  lock_in(&lk); wanted = 0; asked++; slot_out = slot_in; seen = made - 1; any_seen = 0; lock_out(&lk);
+  lock_in(&lk); wanted = 0; asked++; lock_out(&lk);
+  frames_want(0);
+  frames_live(0);
   SetEvent(work);
 }

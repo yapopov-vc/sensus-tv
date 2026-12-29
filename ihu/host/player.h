@@ -16,7 +16,7 @@ void player_max_height(int height);                    /* the Settings choice, f
 void player_variant(int w, int h, int bw);             /* what the page chose, for the diagnostics */
 void player_shown(void);                               /* one picture was drawn */
 u32 player_clock(void);                                /* the time in the stream whose picture is due */
-int player_frames(void);                               /* a picture is waiting for its time */
+int player_frames(void);                               /* a picture is due: the screen should redraw */
 const char *player_trouble(void);                      /* why it does not play, for the page */
 void player_detail(char *out, int cap);                /* for the diagnostics */
 void picture_draw(int x, int y, int w, int h);         /* picture.c, inside Qt's afterRendering */

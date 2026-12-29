@@ -5,8 +5,9 @@
  *   playlist -> segments -> ts.c -+-> video.c (only while the page shows the picture) -> picture.c
  *                                 +-> aac.c -> sound.c -> waveOut
  *
- * One thread does all the fetching; it waits whenever the decoder's queue or the sound's ring is full, so the stream is read
- * no faster than it is played. A live stream is begun three segments before its end. */
+ * One thread does all the fetching. It waits when the sound's ring is full, so the sound is read no faster than it is played.
+ * A picture that does not fit in the decoder's queue is dropped, and the sound keeps moving. A live stream is begun three
+ * segments before its end. */
 #include "unit.h"
 #include "player.h"
 #include "media.h"
@@ -198,13 +199,11 @@ static void got_video(void *ctx, const u8 *p, u32 n, u32 ms)
     video_on = 1;
     set_step("декодер");
   }
-  /* the pictures have to be taken off the decoder while the first segment is still coming in; waiting here for a full
-   * queue used to stall the whole player, so a picture that cannot go in is dropped and the sound keeps moving */
-  u32 began = GetTickCount();
-  while (!video_push(p, n, ms, has_key(p, n))) {
-    if (stopped(session_seq)) return;
-    if (GetTickCount() - began > 1500) { video_drops++; LOG("[player] a picture is dropped: the decoder is not taking it"); return; }
-    Sleep(5);
+  /* a full queue is not waited on: the picture is dropped and the sound keeps moving */
+  if (!video_push(p, n, ms, has_key(p, n))) {
+    video_drops++;
+    if (video_drops == 1 || video_drops % 50 == 0) LOG("[player] a picture is dropped: the decoder queue is full, %u so far", video_drops);
+    return;
   }
   video_pushed++;
   mark_playing();
@@ -412,19 +411,19 @@ u32 player_clock(void)
   if (sound_state == SOUND_ON) return sound_ms();
   return any_video ? first_ms + (GetTickCount() - first_tick) - 800 : 0;      /* no sound: the pictures go by the clock, a little behind */
 }
-int player_frames(void) { return picture_on && video_on && (video_due(player_clock()) || video_ready()); }
+int player_frames(void) { return picture_on && video_on && video_due(player_clock()); }
 const char *player_trouble(void) { return trouble; }
 void player_detail(char *out, int cap)
 {
-  u32 shown = 0, skipped = 0;
+  u32 shown = 0, skipped = 0, row_drops = 0;
   if (picture_on && GetTickCount() - shown_tick >= 1000) { shown_rate = shown_window; shown_window = 0; shown_tick = GetTickCount(); }
-  video_counts(&shown, &skipped);
+  video_counts(&shown, &skipped, &row_drops);
   const char *v = !picture_on ? "не показывается" : video_state == VIDEO_HELD ? "декодер не тронут после сбоя" : video_state == VIDEO_BROKEN ? "декодер не работает" : video_on ? "декодер работает" : "ждёт";
   const char *s = sound_state == SOUND_ON ? "играет" : sound_state == SOUND_REFUSED ? "машина не дала звук" : sound_state == SOUND_TAKEN ? "звук забран" : sound_state == SOUND_ASKING ? "запрошен" : "нет";
   const char *where = step[0] ? step : "нет";
-  fmt(out, cap, "шаг: %s; HTTP %d; плейлист %s; сегментов %u (начато %u); байт %u; сегмент %u мс; вариант %dx%d %d бит/с; декодер %dx%d; кадров/с %u; видео: %s, кадров %u (пропущено %u, в декодер %u, сброшено %u); звук: %s, кадров AAC %u (ошибок %u)%s%s",
+  fmt(out, cap, "шаг: %s; HTTP %d; плейлист %s; сегментов %u (начато %u); байт %u; сегмент %u мс; вариант %dx%d %d бит/с; декодер %dx%d; кадров/с %u; видео: %s, кадров %u (пропущено %u, ряд сброшено %u, в декодер %u, сброшено %u); звук: %s, кадров AAC %u (ошибок %u)%s%s",
       where, last_http, playlist_ok ? "есть" : "нет", segments_read, segments_begun, bytes_read, segment_ms,
       chosen_w, chosen_h, chosen_bw, decoder_w, decoder_h, shown_rate,
-      v, shown, skipped, video_pushed, video_drops, s, audio_frames, aac_bad,
+      v, shown, skipped, row_drops, video_pushed, video_drops, s, audio_frames, aac_bad,
       trouble[0] ? "; " : "", trouble[0] ? trouble : "");
 }

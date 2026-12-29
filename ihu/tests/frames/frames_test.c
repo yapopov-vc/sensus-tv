@@ -1,0 +1,75 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Host test: a full input queue refuses a picture at once, a full row drops the oldest waiting
+ * picture, and a picture is due only when its time has come. */
+#include "unit.h"
+#include <stdio.h>
+
+static int bad;
+
+static void check(const char *name, int ok)
+{
+  printf("%s  %s\n", ok ? "PASS" : "FAIL", name);
+  if (!ok) bad++;
+}
+
+static void put(unsigned ms, unsigned char mark)
+{
+  unsigned char *p = frames_place(2, 2);
+  if (!p) { check("a place for a picture", 0); return; }
+  p[0] = mark;
+  frames_commit(ms, 2, 2);
+}
+
+int main(void)
+{
+  unsigned char body[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+  const unsigned char *uv = 0, *luma;
+  int w = 0, h = 0, fresh = 0;
+  unsigned shown = 0, skipped = 0, dropped = 0;
+  int i;
+
+  frames_reset();
+  frames_want(1);
+  frames_live(1);
+
+  for (i = 0; i < 64; i++) if (!video_push(body, sizeof body, (unsigned)i, 1)) break;
+  check("the input queue takes 64 pictures", i == 64 && frames_queued() == 64);
+  check("a full input queue refuses the next picture at once", !video_push(body, sizeof body, 64, 1) && frames_queued() == 64);
+
+  frames_reset();
+  frames_want(1);
+  frames_live(1);
+
+  put(0, 1);
+  put(40, 2);
+  put(80, 3);
+  put(120, 4);
+  put(160, 5);
+  check("five pictures fill the row", video_ready() == 5);
+
+  luma = video_take(0, &uv, &w, &h, &fresh);
+  check("the first picture is shown", luma && fresh && luma[0] == 1);
+
+  put(200, 6);
+  put(240, 7);
+  video_counts(&shown, &skipped, &dropped);
+  check("a full row drops the oldest waiting picture", dropped == 1 && video_ready() == 5);
+  luma = video_take(80, &uv, &w, &h, &fresh);
+  check("the dropped picture is the one that was waiting, not the one on the screen", luma && fresh && luma[0] == 3);
+
+  frames_reset();
+  frames_want(1);
+  frames_live(1);
+  put(1000, 9);
+  luma = video_take(0, &uv, &w, &h, &fresh);
+  check("the first picture is shown even before its time", luma && fresh && luma[0] == 9);
+  put(1040, 10);
+  check("a picture waiting for its time is not due", video_ready() && !video_due(1000));
+  luma = video_take(1000, &uv, &w, &h, &fresh);
+  check("taking before the time does not move on", !fresh && luma && luma[0] == 9);
+  check("a picture is due when its time has come", video_due(1040));
+  luma = video_take(1040, &uv, &w, &h, &fresh);
+  check("the due picture is the one uploaded", luma && fresh && luma[0] == 10);
+
+  return bad ? 1 : 0;
+}

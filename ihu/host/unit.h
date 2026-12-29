@@ -57,7 +57,17 @@ int video_due(u32 ms);
 enum { VIDEO_FINE, VIDEO_BROKEN, VIDEO_HELD };
 extern volatile int video_state;
 const u8 *video_take(u32 ms, const u8 **uv, int *w, int *h, int *fresh);
-void video_counts(u32 *shown, u32 *skipped);
+void video_counts(u32 *shown, u32 *skipped, u32 *dropped);
+void frames_wake(HANDLE event);
+void frames_want(int on);
+void frames_live(int on);
+void frames_reset(void);
+int frames_queued(void);
+int frames_peek(const u8 **p, u32 *n, u32 *ms, int *key);
+void frames_pop(void);
+u8 *frames_place(int w, int h);
+void frames_commit(u32 ms, int w, int h);
+u32 frames_decoded(void);
 
 /* ---- sound.c: samples in, and the clock everything goes by (Senstream) ---- */
 void sound_start(void);

@@ -214,6 +214,34 @@ def relay():
     return bad + [ln for ln in log.splitlines() if 'PROBLEM' in ln and not any(k in ln for k in NO_STAND_IN)]
 
 
+def pictures():
+    """a full queue and a full row drop a picture, and a redraw is asked only when a picture is due"""
+    import subprocess
+    import tempfile
+    root = Path(__file__).resolve().parents[1]
+    src = Path(tempfile.mkdtemp())
+    for name in ('unit.h', 'stub.c', 'frames_test.c'):
+        shutil.copy(root / 'tests/frames' / name, src / name)
+    shutil.copy(root / 'host/frames.c', src / 'frames.c')
+    exe = src / 'frames_test'
+    built = subprocess.run(['cc', '-O2', '-I', str(src), '-I', str(root / 'host'), '-o', str(exe),
+                            str(src / 'frames_test.c'), str(src / 'stub.c'), str(src / 'frames.c')],
+                           capture_output=True, text=True)
+    if built.returncode: return ['the host test does not build: ' + (built.stderr or built.stdout)[-400:]]
+    ran = subprocess.run([str(exe)], capture_output=True, text=True)
+    bad = [] if ran.returncode == 0 else [ran.stdout + ran.stderr]
+    player = (root / 'host/player.c').read_text()
+    tv = (root / 'host/tv.c').read_text()
+    if 'video_due(player_clock())' not in player or 'video_ready()' in player.split('int player_frames', 1)[-1].split('}', 1)[0]:
+        bad.append('player_frames asks for a redraw when a picture is only waiting')
+    got = player.split('static void got_video', 1)[-1].split('static void got_pairs', 1)[0]
+    if 'Sleep(' in got or 'while (!video_push' in got:
+        bad.append('the player still waits on a full decoder queue')
+    if 'if (player_frames()) tile_redraw();' not in tv:
+        bad.append('the 5 ms timer does not use player_frames')
+    return bad
+
+
 def page():
     p = app.page()
     if p.bad: return p.result()
@@ -255,5 +283,6 @@ results = app.together({'car': car, 'car-30': car_30, 'kept': kept, 'usb': usb})
 server()
 results.update(app.together({'player': player, 'no-picture': no_picture, 'fetch': fetch, 'relay': relay}))
 results.update(app.usual())
+if not app.only or 'pictures' in app.only: results['pictures'] = pictures()
 if not app.only or 'page' in app.only: results['page'] = page()     # last and here: Qt wants the first thread
 app.report(results)
