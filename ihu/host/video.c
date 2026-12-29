@@ -10,6 +10,7 @@
  * When the row is full the oldest waiting picture is dropped and the decoder buffer goes back. The parameter numbers and structures were read out of the unit's DLLs.
  * Structures are arrays of 32-bit words here. */
 #include "unit.h"
+#include "player.h"
 
 /* ---- what is asked for ---- */
 static struct { int w, h; } want, now;                 /* now: what the open decoder was opened for */
@@ -291,6 +292,15 @@ static DWORD decoder(void *unused)
       int key;
       if (!frames_peek(&p, &n, &ms, &key)) break;
       /* the slot is ours until frames_pop */
+      if (open > 0) {
+        u32 clock = player_clock();
+        int late = frames_catch_up(clock, VIDEO_LATE_MS);
+        if (late) {
+          static u32 told_late;
+          if (!told_late || late >= 10) { told_late = 1; LOG("[video] %d late pictures left out of the decoder, the sound is at %u ms", late, clock); }
+          if (!frames_peek(&p, &n, &ms, &key)) break;
+        }
+      }
       if (!open && key && !hold) {
         lock_in(&lk); now = want; insides = 0; lock_out(&lk);
         marked = 0; mark(1);
@@ -322,6 +332,14 @@ static void keep(const omx_buffer *b)
   static u32 most, sum, count, told;
   if (!line) line = (w + 31) & ~31u;
   if (b->room && line * lines + line * h / 2 > b->room) { LOGE("[video] a picture smaller than it should be: %u bytes, row %u, rows %u", b->room, line, lines); return; }
+  u32 ms = time_out((u32)(((u64)b->time_hi << 32 | b->time_lo) >> 3) / 125u);
+  u32 clock = player_clock();
+  /* Copying takes about 76 ms. A picture already far behind the sound is not copied: the buffer goes
+   * back, and the decoder can reach a picture nearer the clock. The first picture is still copied. */
+  if (picture_mode && frames_shown() && clock && (int)(clock - ms) > VIDEO_LATE_MS) {
+    frames_left_out();
+    return;
+  }
   u8 *placed = frames_place((int)w, (int)h);
   if (!placed) return;
   const u8 *y = b->data + b->offset, *uv = y + line * lines;
@@ -334,7 +352,6 @@ static void keep(const omx_buffer *b)
   }
   t = GetTickCount() - t;
   copy_ms = t;
-  u32 ms = time_out((u32)(((u64)b->time_hi << 32 | b->time_lo) >> 3) / 125u);
   if (picture_mode) frames_commit(ms, (int)w, (int)h);
   if (t > most) most = t;
   sum += t;

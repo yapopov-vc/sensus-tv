@@ -2,7 +2,9 @@
  * frames.c - the decoder's input queue, and the short row of pictures that wait for their time.
  * When the row is full the oldest picture that is not on the screen is dropped, so the decoder
  * gets its buffer back and the player thread is not held. A picture whose time has not come
- * stays in the row; the screen asks for a redraw only when video_due says one is due. */
+ * stays in the row; the screen asks for a redraw only when video_due says one is due.
+ * A picture that is already far behind the sound clock is not shown just because it is the only
+ * one waiting: it is left out, and the picture on the screen stays until a nearer picture comes. */
 #include "unit.h"
 
 #define SLOTS 64                                       /* 2.5 s at 25 pictures a second */
@@ -93,8 +95,44 @@ void frames_pop(void)
   lock_in(&lk); if (slot_out != slot_in) slot_out++; lock_out(&lk);
 }
 
+/* The input queue keeps the pictures that arrived first. When the decoder is behind, those are the
+ * old ones, and a full queue drops the newest. Drop the late ones up to a later key picture, so the
+ * decoder can start again near the sound clock. */
+int frames_catch_up(u32 clock, u32 late_ms)
+{
+  int dropped = 0;
+  ensure();
+  if (!clock) return 0;
+  lock_in(&lk);
+  while (slot_in - slot_out > 1) {
+    u32 i = slot_out % SLOTS, k;
+    int later_key = 0;
+    if ((int)(clock - slot[i].ms) <= (int)late_ms) break;
+    for (k = slot_out + 1; k != slot_in; k++) if (slot[k % SLOTS].key) { later_key = 1; break; }
+    if (!later_key) break;
+    slot_out++;
+    dropped++;
+  }
+  lock_out(&lk);
+  return dropped;
+}
+
+int frames_shown(void)
+{
+  int r;
+  ensure();
+  lock_in(&lk); r = any_seen; lock_out(&lk);
+  return r;
+}
+
+void frames_left_out(void)
+{
+  ensure();
+  lock_in(&lk); decoded++; skipped++; lock_out(&lk);
+}
+
 /* lk held. The picture on the screen stays. The oldest one waiting behind it leaves, and its buffer is reused. */
-static void drop_waiting(void)
+static void drop_waiting(int left_out)
 {
   u8 *buf;
   u32 i;
@@ -103,7 +141,7 @@ static void drop_waiting(void)
   for (i = seen + 1; i + 1 < made; i++) row_of[i % PICTURES] = row_of[(i + 1) % PICTURES];
   made--;
   row_of[made % PICTURES].p = buf;
-  row_drops++;
+  if (left_out) skipped++; else row_drops++;
 }
 
 u8 *frames_place(int w, int h)
@@ -120,7 +158,7 @@ u8 *frames_place(int w, int h)
     for (int i = 0; i < PICTURES; i++) if (!(row_of[i].p = ihu_alloc(need))) row_room = 0;
     if (!row_room) { lock_out(&lk); LOGE("[video] no memory for pictures"); return 0; }
   }
-  while (row_full()) drop_waiting();
+  while (row_full()) drop_waiting(0);
   lock_out(&lk);
   return row_of[made % PICTURES].p;
 }
@@ -143,11 +181,20 @@ int video_ready(void)
   return r;
 }
 
+static int far_behind(u32 picture_ms, u32 clock)
+{
+  return clock && (int)(clock - picture_ms) > VIDEO_LATE_MS;
+}
+
 int video_due(u32 ms)
 {
   int r = 0;
   if (!ready) return 0;
-  lock_in(&lk); r = waiting() && (!any_seen || (int)(row_of[(seen + 1) % PICTURES].ms - ms) <= 0); lock_out(&lk);
+  lock_in(&lk);
+  if (waiting() && !any_seen) r = 1;
+  else if (waiting() && (int)(row_of[(seen + 1) % PICTURES].ms - ms) <= 0 && !far_behind(row_of[(seen + 1) % PICTURES].ms, ms)) r = 1;
+  else if (waiting() && far_behind(row_of[(seen + 1) % PICTURES].ms, ms)) r = 1; /* take it off the row, do not show it */
+  lock_out(&lk);
   return r;
 }
 
@@ -159,8 +206,9 @@ const u8 *video_take(u32 ms, const u8 **uv, int *w, int *h, int *fresh)
   *fresh = 0;
   if (!ready) return 0;
   lock_in(&lk);
-  /* The newest picture whose time has come is the one to show. Older waiting pictures are skipped,
-   * including when only one late picture is waiting: that one is the newest due picture. */
+  /* A waiting picture far behind the clock is left out. Showing it, even when it is the only one
+   * waiting, keeps the picture on the screen behind the sound. The picture already shown stays. */
+  if (any_seen) while (waiting() && far_behind(row_of[(seen + 1) % PICTURES].ms, ms)) drop_waiting(1);
   if (!any_seen && waiting()) newest = seen + 1;
   else for (u32 i = seen + 1; i < made; i++) {
     if ((int)(row_of[i % PICTURES].ms - ms) > 0) break;
