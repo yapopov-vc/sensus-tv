@@ -10,6 +10,7 @@ import "js/sources.js" as Sources
 import "js/m3u.js" as M3u
 import "js/xmltv.js" as Xmltv
 import "js/hls.js" as Hls
+import "js/vod.js" as Vod
 import "screens"
 import "components"
 
@@ -65,6 +66,9 @@ Item {
     property var parsed: ({})               // playlist source id -> M3u.parse()
     property var guides: ({})               // source id -> Xmltv.parse()
     property var channels: []
+    property var films: []
+    property string filmRefuse: ""
+    property bool filmWatch: false
     property string currentKey: ""
     property int tab: 0
     property string page: ""                // "", "add", "url", "usb", "phone", "diagnostics"
@@ -90,7 +94,7 @@ Item {
     readonly property var decision: Motion.decide(carRestricted, testOverride)
     readonly property bool pictureAllowed: decision.picture
     readonly property int currentIndex: indexOfKey(currentKey)
-    readonly property var current: currentIndex >= 0 ? channels[currentIndex] : null
+    readonly property var current: currentIndex >= 0 ? channels[currentIndex] : filmByKey(currentKey)
 
     // One QVICIFHUInfo callback sets both values; count it once.
     onCarRestrictedChanged: carReport.restart()
@@ -126,9 +130,11 @@ Item {
         loadAll();
         rebuild();
         var key = model.last;
-        if (indexOfKey(key) < 0 && channels.length > 0)
+        if (indexOfKey(key) < 0 && !filmByKey(key) && channels.length > 0)
             key = channels[0].key;
-        if (key)
+        if (key && filmByKey(key))
+            watchFilm(filmByKey(key));
+        else if (key)
             tune(indexOfKey(key));
     }
 
@@ -235,7 +241,24 @@ Item {
             var up = upcoming(list[i], 1);
             list[i].now = up.length > 0 && up[0].start <= now ? "Сейчас: " + up[0].title : "";
         }
-        channels = list;
+        var live = [], vod = [];
+        for (var c = 0; c < list.length; c++) {
+            if (Vod.isFilm(list[c])) {
+                list[c].film = true;
+                vod.push(list[c]);
+            } else {
+                live.push(list[c]);
+            }
+        }
+        channels = live;
+        films = vod;
+    }
+
+    function filmByKey(key) {
+        for (var i = 0; i < films.length; i++)
+            if (films[i].key === key)
+                return films[i];
+        return null;
     }
 
     function indexOfKey(key) {
@@ -373,7 +396,7 @@ Item {
             });
             parsed[id] = c.parsed;
             if (c.guide) guides[id] = c.guide;
-            toast.show("Добавлено каналов: " + c.parsed.channels.length);
+            toast.show("Добавлено: " + c.summary.channels + " кан., " + (c.summary.films || 0) + " фильм., " + (c.summary.series || 0) + " сер.");
         }
         save();
         rebuild();
@@ -455,6 +478,12 @@ Item {
         var token = tuneToken;
         quality = "";
         chosenBandwidth = 0;
+        filmWatch = !!ch.film;
+        filmRefuse = ch.film ? Vod.refusal(ch.url) : "";
+        if (filmRefuse !== "") {
+            video.stop();
+            return;
+        }
         request("fetch", ch.url, function (r) {
             if (token !== tuneToken)
                 return;
@@ -470,12 +499,46 @@ Item {
                 } else {
                     logLine("[player] " + ch.name + ": no H.264 variant");
                 }
+                if (ch.film) {
+                    request("fetch", url, function (m) {
+                        if (token !== tuneToken)
+                            return;
+                        if (m.status === 200 && Vod.tooLong(m.text)) {
+                            filmRefuse = "Фильм длиннее, чем плеер сейчас открывает.";
+                            video.stop();
+                            return;
+                        }
+                        video.play(url);
+                    });
+                    return;
+                }
+            } else if (ch.film && r.status === 200 && Vod.tooLong(r.text)) {
+                filmRefuse = "Фильм длиннее, чем плеер сейчас открывает.";
+                video.stop();
+                return;
             }
             video.play(url);
         });
     }
 
+    function watchFilm(film) {
+        currentKey = film.key;
+        model.last = film.key;
+        save();
+        playChannel(film);
+    }
+
     function step(delta) {
+        if (filmWatch && films.length > 0) {
+            var at = 0;
+            for (var f = 0; f < films.length; f++)
+                if (films[f].key === currentKey) at = f;
+            var next = at + delta;
+            if (next < 0 || next >= films.length) return;
+            if (films[next].group !== films[at].group) return;
+            watchFilm(films[next]);
+            return;
+        }
         if (channels.length === 0) return;
         var i = currentIndex < 0 ? 0 : (currentIndex + delta + channels.length) % channels.length;
         tune(i);
@@ -534,6 +597,8 @@ Item {
             overrideBadge: Motion.overrideBadge(root.testOverride)
             channelName: root.current ? root.current.name : ""
             programme: root.current ? root.current.now : ""
+            filmMode: root.filmWatch
+            refuseText: root.filmRefuse
             hostState: root.playerState
             quality: root.quality
             playerDetail: root.playerDetail
@@ -593,7 +658,7 @@ Item {
             visible: root.full && !root.videoOnly
             y: nowBar.y + nowBar.height
             width: parent.width
-            labels: ["Каналы", "Программа", "Источники", "Настройки"]
+            labels: root.films.length > 0 ? ["Каналы", "Фильмы", "Источники", "Настройки"] : ["Каналы", "Программа", "Источники", "Настройки"]
             current: root.tab
             onPicked: root.tab = index
         }
@@ -611,7 +676,9 @@ Item {
                 visible: root.tab === 0
                 channels: root.channels
                 currentKey: root.currentKey
-                onPicked: root.tune(index)
+                offerGuide: root.films.length > 0
+                onGuideWanted: root.page = "guide"
+                onPicked: { root.filmWatch = false; root.filmRefuse = ""; root.tune(index); }
                 onFavoriteToggled: {
                     Sources.toggleFavorite(root.model, root.channels[index].key);
                     root.save();
@@ -620,11 +687,18 @@ Item {
             }
             GuideView {
                 anchors.fill: parent
-                visible: root.tab === 1
-                channelName: root.current ? root.current.name : ""
-                programmes: root.tab === 1 ? root.upcoming(root.current, 24) : []
+                visible: root.tab === 1 && root.films.length === 0
+                channelName: root.current && !root.current.film ? root.current.name : ""
+                programmes: root.tab === 1 && root.films.length === 0 ? root.upcoming(root.current, 24) : []
                 hasGuide: !!root.guideOf(root.current)
                 now: root.now
+            }
+            FilmsView {
+                anchors.fill: parent
+                visible: root.tab === 1 && root.films.length > 0
+                films: root.films
+                onWatch: root.watchFilm(film)
+                onAddPlaylist: root.openPage("add")
             }
             SourcesView {
                 anchors.fill: parent
@@ -699,6 +773,30 @@ Item {
             onBack: root.pageBack()
             onAdd: root.addCandidate()
             onRetry: root.openPage("phone")
+        }
+
+        Item {
+            anchors.fill: parent
+            visible: root.page === "guide"
+            Rectangle { anchors.fill: parent; color: Theme.bg }
+            SensusButton {
+                x: Theme.pad
+                y: 16
+                width: 180
+                label: "Назад"
+                onTapped: root.closePages()
+            }
+            GuideView {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.top: parent.top
+                anchors.topMargin: 96
+                channelName: root.current && !root.current.film ? root.current.name : ""
+                programmes: root.page === "guide" ? root.upcoming(root.current && !root.current.film ? root.current : (root.channels.length ? root.channels[0] : null), 24) : []
+                hasGuide: !!root.guideOf(root.current && !root.current.film ? root.current : (root.channels.length ? root.channels[0] : null))
+                now: root.now
+            }
         }
 
         DiagnosticsPage {

@@ -1,6 +1,7 @@
 .pragma library
 .import "url.js" as Url
 .import "m3u.js" as M3u
+.import "vod.js" as Vod
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The user's sources: built-in packs from sources/sources.json and the user's own playlists.
 // The state is plain JSON so that the host can keep it in data\ and give it back at start.
@@ -153,6 +154,7 @@ function channels(state, catalog, parsed) {
                 group: c.group || "",
                 tvgId: c.tvgId || "",
                 logo: c.logo || "",
+                duration: c.duration > 0 ? c.duration : -1,
                 favorite: !!state.favorites[key]
             });
         }
@@ -196,9 +198,25 @@ function readSourcesFile(textIn) {
 
 // Summary for the "check" step: {channels, groups, withGuide, kind}
 function summarize(parsed, guideCount) {
+    var live = 0, films = 0, series = 0, untimed = 0, files = 0;
+    for (var i = 0; i < parsed.channels.length; i++) {
+        var c = parsed.channels[i];
+        if (Vod.isFilm(c)) {
+            if (Vod.episode(c.name)) series++;
+            else films++;
+            if (Vod.fileFilm(c.url)) files++;
+        } else {
+            live++;
+            if (!(c.duration > 0)) untimed++;
+        }
+    }
     return {
         kind: parsed.kind,
-        channels: parsed.channels.length,
+        channels: live,
+        films: films,
+        series: series,
+        untimed: untimed,
+        files: files,
         groups: M3u.groups(parsed.channels).length,
         withGuide: guideCount || 0,
         tvgUrls: parsed.tvgUrls

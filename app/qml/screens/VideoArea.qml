@@ -17,6 +17,8 @@ Rectangle {
     property string hostState: "idle"           // from the host when there is no QML backend
     property string quality: ""
     property string playerDetail: ""
+    property bool filmMode: false
+    property string refuseText: ""
     property bool covered: false               // a page lies over the area: the unit's native picture must not be drawn
     readonly property var backend: loader.item
     readonly property string state_: backend ? backend.playerState : hostState
@@ -121,13 +123,14 @@ Rectangle {
 
     Text {
         anchors.centerIn: parent
-        visible: area.pictureAllowed && (area.state_ === "loading" || area.state_ === "error" || area.state_ === "idle" || area.state_ === "noplayer")
+        visible: area.refuseText !== "" || (area.pictureAllowed && (area.state_ === "loading" || area.state_ === "error" || area.state_ === "idle" || area.state_ === "noplayer"))
         width: parent.width - 2 * Theme.pad
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
-        text: area.state_ === "loading" ? ("Подключаюсь\u2026" + (area.playerDetail !== "" ? "\n" + area.playerDetail : "")) :
-              area.state_ === "error" ? ("Канал недоступен" + (area.playerDetail !== "" ? "\n" + area.playerDetail : "")) :
-              area.state_ === "noplayer" ? "Видео здесь будет показываться.\nПлеера в этой тестовой сборке ещё нет." : "Выберите канал"
+        text: area.refuseText !== "" ? area.refuseText :
+              area.state_ === "loading" ? ("Подключаюсь\u2026" + (area.playerDetail !== "" ? "\n" + area.playerDetail : "")) :
+              area.state_ === "error" ? ((area.filmMode ? "Этот файл сейчас не играет" : "Канал недоступен") + (area.playerDetail !== "" ? "\n" + area.playerDetail : "")) :
+              area.state_ === "noplayer" ? "Видео здесь будет показываться.\nПлеера в этой тестовой сборке ещё нет." : (area.filmMode ? "Выберите фильм" : "Выберите канал")
         color: area.state_ === "error" ? Theme.bad : area.state_ === "noplayer" ? Theme.good : Theme.textDim
         font.family: Theme.font
         font.pixelSize: Theme.sizeBody
@@ -135,7 +138,7 @@ Rectangle {
     Text {
         anchors.centerIn: parent
         visible: area.pictureAllowed && area.state_ === "paused"
-        text: "\u275a\u275a"
+        text: area.filmMode ? "Стоп" : "\u275a\u275a"
         color: "#ccffffff"
         font.pixelSize: 96
     }
@@ -160,7 +163,7 @@ Rectangle {
         anchors.rightMargin: 16
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 16
-        label: area.state_ === "playing" ? "\u25cf LIVE" + (area.quality ? "  " + area.quality : "") : ""
+        label: !area.filmMode && area.state_ === "playing" ? "\u25cf LIVE" + (area.quality ? "  " + area.quality : "") : ""
         tint: Theme.bad
     }
 }

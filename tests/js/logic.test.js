@@ -11,6 +11,7 @@ const Hls = load('hls.js');
 const Motion = load('motion.js');
 const Xmltv = load('xmltv.js');
 const Sources = load('sources.js');
+const Vod = load('vod.js');
 
 test('url: resolve relative references', () => {
   assert.strictEqual(Url.resolve('https://a.ru/x/y/index.m3u8', '720p.m3u8'), 'https://a.ru/x/y/720p.m3u8');
@@ -56,6 +57,30 @@ test('m3u: extended attributes, groups, VLC options, relative URLs', () => {
   assert.strictEqual(p.channels[0].userAgent, 'Mozilla/5.0');
   assert.strictEqual(p.channels[1].group, 'News');
   assert.strictEqual(p.channels[1].url, 'https://host.example/lists/streams/dw.m3u8');
+});
+
+test('m3u: a positive duration is kept, and a film is not a channel', () => {
+  const text = '#EXTM3U\n' +
+    '#EXTINF:-1 group-title="Эфир",Россия 1\nhttps://live.smotrim.ru/vgtrk/0/russia1-hd/index.m3u8\n' +
+    '#EXTINF:5400 group-title="Кино",Фильм\nhttps://archive.org/download/example/film.mp4\n' +
+    '#EXTINF:2700,Сериал S01E02\nhttps://example.org/s01e02.m3u8\n' +
+    '#EXTINF:-1,Без длительности\nhttps://example.org/live.m3u8\n';
+  const p = M3u.parse(text, 'https://example.org/list.m3u');
+  assert.strictEqual(p.channels[0].duration, -1);
+  assert.strictEqual(p.channels[1].duration, 5400);
+  assert.strictEqual(Vod.isFilm(p.channels[0]), false);
+  assert.strictEqual(Vod.isFilm(p.channels[1]), true);
+  assert.strictEqual(Vod.isFilm(p.channels[3]), false);
+  assert.strictEqual(Vod.episode('Сериал S01E02').episode, 2);
+  assert.strictEqual(Vod.episode('Выпуск 4'), null);
+  assert.strictEqual(Vod.durationText(5400), '1 ч 30 мин');
+  assert.ok(Vod.refusal(p.channels[1].url).indexOf('MP4') >= 0);
+  assert.strictEqual(Vod.refusal('https://example.org/s01e02.m3u8'), '');
+  const sum = Sources.summarize(p, 0);
+  assert.strictEqual(sum.channels, 2);
+  assert.strictEqual(sum.films, 1);
+  assert.strictEqual(sum.series, 1);
+  assert.strictEqual(sum.files, 1);
 });
 
 test('m3u: plain URL lists and detection', () => {

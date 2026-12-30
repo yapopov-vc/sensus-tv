@@ -79,6 +79,7 @@ function parse(text, baseUrl) {
             var colon = line.indexOf(":");
             var sp = splitExtinf(colon >= 0 ? line.substring(colon + 1) : "");
             var a = attrs(sp.head);
+            var seconds = parseFloat(sp.head);
             pending = {
                 name: trim(sp.title) || a["tvg-name"] || "",
                 url: "",
@@ -87,7 +88,8 @@ function parse(text, baseUrl) {
                 logo: a["tvg-logo"] || "",
                 group: a["group-title"] || group,
                 userAgent: a["http-user-agent"] || "",
-                referrer: a["http-referrer"] || ""
+                referrer: a["http-referrer"] || "",
+                duration: isFinite(seconds) ? seconds : -1
             };
             continue;
         }
@@ -111,7 +113,7 @@ function parse(text, baseUrl) {
         }
         if (line.charAt(0) === "#")
             continue;
-        var entry = pending || { name: "", url: "", tvgId: "", tvgName: "", logo: "", group: group, userAgent: "", referrer: "" };
+        var entry = pending || { name: "", url: "", tvgId: "", tvgName: "", logo: "", group: group, userAgent: "", referrer: "", duration: -1 };
         entry.url = Url.resolve(baseUrl || "", line);
         if (!entry.name)
             entry.name = nameFromUrl(entry.url);

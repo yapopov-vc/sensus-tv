@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick 2.0
 import "../js/theme.js" as Theme
+import "../components"
 
 Item {
     id: view
@@ -8,8 +9,10 @@ Item {
     property var channels: []           // [{key, name, group, sourceName, favorite, now}]
     property string currentKey: ""
     property string filter: ""          // "" all, "\u2605" favorites, or a group
+    property bool offerGuide: false
     signal picked(int index)
     signal favoriteToggled(int index)
+    signal guideWanted()
 
     function groupList() {
         var seen = {}, out = ["", "\u2605"];
@@ -40,10 +43,19 @@ Item {
     }
     onCurrentKeyChanged: { var r = currentRow(); if (r >= 0) list.positionViewAtIndex(r, ListView.Contain); }
 
+    SensusButton {
+        visible: view.offerGuide
+        x: Theme.pad
+        y: 8
+        width: 220
+        label: "Программа"
+        onTapped: view.guideWanted()
+    }
+
     ListView {
         id: chips
         x: 0
-        y: 0
+        y: view.offerGuide ? 72 : 0
         width: parent.width
         height: 64
         z: 1
@@ -75,9 +87,9 @@ Item {
         id: list
         objectName: "channelList"
         x: 0
-        y: chips.height
+        y: chips.y + chips.height
         width: parent.width
-        height: parent.height - chips.height
+        height: parent.height - y
         clip: true
         model: view.visibleIndexes()
         delegate: Rectangle {
