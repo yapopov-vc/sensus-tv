@@ -186,10 +186,16 @@ Item {
         if (!src.url)
             return;
         request("fetch", src.url, function (r) {
-            if (r.status !== 200)
+            if (r.status !== 200) {
+                toast.show("Список не загрузился: " + (r.error || ("HTTP " + r.status)));
                 return;
+            }
             var p2 = M3u.parse(r.text, r.url || src.url);
             parsed[src.id] = p2;
+            if (!p2.channels.length)
+                toast.show("В списке нет записей, которые можно показать.");
+            else if (p2.skipped)
+                toast.show("Загружено " + p2.channels.length + ". Пропущено " + p2.skipped + ".");
             loadGuide(src, p2);
             rebuild();
         });
@@ -213,6 +219,8 @@ Item {
         }
         var epg = src.epgUrl || p.tvgUrls[0] || "";
         if (!epg)
+            return;
+        if (/\.gz(\?|#|$)/i.test(epg))
             return;
         request("fetch", epg, function (r) {
             if (r.status !== 200)
@@ -518,6 +526,10 @@ Item {
         filmRefuse = Vod.refusal(ch.url);
         if (filmRefuse !== "") {
             video.stop();
+            return;
+        }
+        if (Vod.fileFilm(ch.url)) {
+            video.play(ch.url);
             return;
         }
         request("fetch", ch.url, function (r) {

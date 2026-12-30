@@ -18,41 +18,30 @@ typedef struct {
 
 static int stopped_now(const volatile int *stop) { return stop && *stop; }
 
-static int range_hop(http *h, const server *s, const char *path, u32 at, u8 *out, u32 n, const volatile int *stop, int hop);
+/* The first range follows the redirect. Later ranges go straight to the address that answered. */
+static int have_where;
+static server where_s;
+static char where_path[1024];
+static u8 *ahead;
+static u32 ahead_at, ahead_n;
 
 static int range(http *h, const server *s, const char *path, u32 at, u8 *out, u32 n, const volatile int *stop)
 {
-  return range_hop(h, s, path, at, out, n, stop, 0);
-}
-
-static int range_hop(http *h, const server *s, const char *path, u32 at, u8 *out, u32 n, const volatile int *stop, int hop)
-{
-  char hdr[80];
+  char hdr[80], here[1024];
+  server now = *s;
   u32 got = 0;
+  int code;
+  (void)stop;
+  if (have_where) { now = where_s; str_copy(here, sizeof here, where_path); }
+  else str_copy(here, sizeof here, path);
   fmt(hdr, sizeof hdr, "Range: bytes=%u-%u\r\n", at, at + n - 1);
-  int code = http_ask(h, s, "GET", path, hdr, 0);
-  if (hop < 5 && (code == 301 || code == 302 || code == 303 || code == 307 || code == 308)) {
-    const char *to = http_location(h);
-    server next;
-    char next_path[512], origin[200];
-    const char *p, *end;
-    int n = 0;
-    http_close(h);
-    if (!to[0] || !server_parse(&next, to)) return 0;
-    p = to;
-    if (!str_find(p, "https://")) p += 8; else if (!str_find(p, "http://")) p += 7; else return 0;
-    end = p;
-    while (*end && *end != '/' && *end != '?') end++;
-    if (end - to >= (int)sizeof origin) return 0;
-    for (const char *c = to; c < end; c++) origin[n++] = *c;
-    origin[n] = 0;
-    if (*end == '?') fmt(next_path, sizeof next_path, "/%s", end); else str_copy(next_path, sizeof next_path, *end ? end : "/");
-    (void)origin;
-    return range_hop(h, &next, next_path, at, out, n, stop, hop + 1);
-  }
-  if (code != 200 && code != 206) { http_close(h); return 0; }
+  code = http_follow(h, &now, here, sizeof here, hdr);
+  if (code == 200 || code == 206) { where_s = now; str_copy(where_path, sizeof where_path, here); have_where = 1; }
+  /* A 200 answer to a later range means the server ignored Range and sent the start of the file. */
+  if (code != 206 && !(code == 200 && at == 0)) { http_close(h); return 0; }
   while (got < n && !stopped_now(stop)) {
     int r = http_read(h, out + got, n - got, 15000);
+    if (r == -2) continue;
     if (r <= 0) { http_close(h); return 0; }
     got += (u32)r;
   }
@@ -85,6 +74,34 @@ static u8 *slurp(http *h, const server *s, const char *path, u32 at, u32 n, cons
   p = os_alloc(n);
   if (!p || !range(h, s, path, at, p, n, stop)) { os_free(p); return 0; }
   return p;
+}
+
+/* One request for the next stretch of the file. Samples of this film are small, and one request each cannot keep up. */
+static u8 *sample_bytes(http *h, const server *s, const char *path, u32 at, u32 n, const volatile int *stop)
+{
+  u8 *p;
+  u32 want;
+  if (!n || n > 1024u * 1024) return 0;
+  if (ahead && at >= ahead_at && at - ahead_at <= ahead_n && n <= ahead_n - (at - ahead_at)) {
+    p = os_alloc(n);
+    if (p) memcpy(p, ahead + (at - ahead_at), n);
+    return p;
+  }
+  want = n < 512u * 1024 ? 512u * 1024 : n;
+  os_free(ahead);
+  ahead = 0;
+  ahead_n = 0;
+  ahead = os_alloc(want);
+  if (ahead && range(h, s, path, at, ahead, want, stop)) {
+    ahead_at = at;
+    ahead_n = want;
+    p = os_alloc(n);
+    if (p) memcpy(p, ahead, n);
+    return p;
+  }
+  os_free(ahead);
+  ahead = 0;
+  return slurp(h, s, path, at, n, stop);
 }
 
 static const u8 *child(const u8 *p, u32 n, const char *type, u32 *size)
@@ -198,7 +215,7 @@ static int audio_head(const u8 *stsd, u32 n, track *t)
   const u8 *mp4a = child(stsd + 8, n > 8 ? n - 8 : 0, "mp4a", &sz);
   if (!mp4a || sz < 28) return 0;
   t->ch = (mp4a[16] << 8) | mp4a[17];
-  t->hz = (int)be32(mp4a + 24) >> 16;
+  t->hz = (int)(be32(mp4a + 24) >> 16);
   t->aac = 1;
   return t->hz > 0;
 }
@@ -254,6 +271,10 @@ int mp4_play(http *h, const char *url, const server *s, const char *path, const 
   memset(&vt, 0, sizeof vt);
   memset(&atk, 0, sizeof atk);
   (void)url;
+  have_where = 0;
+  os_free(ahead);
+  ahead = 0;
+  ahead_n = 0;
   if (!range(h, s, path, 0, probe, 16, stop)) return 0;
   /* the file size is not known yet: walk boxes until moov, using a large end until a short read fails */
   end = 0xffffffffu;
@@ -285,7 +306,7 @@ int mp4_play(http *h, const char *url, const server *s, const char *path, const 
     sample *sm = take_video ? &vt.s[vi] : &atk.s[ai];
     u8 *raw;
     if (!sm->n || sm->n > 1024u * 1024) break;
-    raw = slurp(h, s, path, sm->at, sm->n, stop);
+    raw = sample_bytes(h, s, path, sm->at, sm->n, stop);
     if (!raw) break;
     if (take_video) {
       u32 need = vt.head_n + sm->n * 2 + 16, used = 0, in = 0;
@@ -327,5 +348,8 @@ int mp4_play(http *h, const char *url, const server *s, const char *path, const 
   }
   drop(&vt);
   drop(&atk);
+  os_free(ahead);
+  ahead = 0;
+  ahead_n = 0;
   return vi > 0;
 }

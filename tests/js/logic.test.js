@@ -76,7 +76,10 @@ test('m3u: a positive duration is kept, and a film is not a channel', () => {
   assert.strictEqual(Vod.durationText(5400), '1 ч 30 мин');
   assert.strictEqual(Vod.refusal(p.channels[1].url), '');
   assert.ok(Vod.refusal('https://example.org/film.mpd').indexOf('DASH') >= 0);
+  assert.ok(Vod.refusal('rtmp://example.org/live').length > 0);
+  assert.ok(Vod.refusal('https://example.org/clip.mkv').indexOf('MP4') >= 0);
   assert.strictEqual(Vod.refusal('https://example.org/s01e02.m3u8'), '');
+  assert.strictEqual(Vod.refusal('http://example.org/live.m3u8'), '');
   assert.strictEqual(M3u.MAX_CHANNELS >= 11201, true);
   const sum = Sources.summarize(p, 0);
   assert.strictEqual(sum.channels, 2);

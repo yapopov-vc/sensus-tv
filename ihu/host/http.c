@@ -23,7 +23,7 @@ struct http {
   enum { LENGTH, CHUNKS, TILL_CLOSED, ENDED } how;
   u32 left;
   int keep, first_chunk;
-  char err[200], location[512];
+  char err[200], location[1024];
 };
 
 int server_parse(server *s, const char *t)
@@ -321,15 +321,71 @@ const char *http_error(http *h) { return h->err[0] ? h->err : "The connection to
 const char *http_location(http *h) { return h && h->location[0] ? h->location : ""; }
 http *http_new(const volatile int *stop) { http *h = os_alloc(sizeof *h); if (h) { h->stop = stop; h->how = ENDED; } return h; }
 
+static int place_of(const server *from, const char *path, const char *to, server *s, char *out, int cap)
+{
+  char url[1024];
+  const char *p, *end;
+  int n = 0;
+  if (!str_find(to, "https://") || !str_find(to, "http://")) str_copy(url, sizeof url, to);
+  else if (to[0] == '/' && to[1] == '/') fmt(url, sizeof url, "%s:%s", from->tls ? "https" : "http", to);
+  else if (to[0] == '/') fmt(url, sizeof url, "%s://%s:%d%s", from->tls ? "https" : "http", from->host, from->port, to);
+  else {
+    int dir = 0, i;
+    for (i = 0; path[i] && path[i] != '?'; i++) if (path[i] == '/') dir = i + 1;
+    fmt(url, sizeof url, "%s://%s:%d%.*s%s", from->tls ? "https" : "http", from->host, from->port, dir, path, to);
+  }
+  p = url;
+  if (!str_find(p, "https://")) p += 8; else if (!str_find(p, "http://")) p += 7; else return 0;
+  end = p;
+  while (*end && *end != '/' && *end != '?') end++;
+  if (end == p) return 0;
+  {
+    char origin[200];
+    if (end - url >= (int)sizeof origin) return 0;
+    for (const char *c = url; c < end; c++) origin[n++] = *c;
+    origin[n] = 0;
+    if (!server_parse(s, origin)) return 0;
+  }
+  if (*end == '?') fmt(out, cap, "/%s", end); else str_copy(out, cap, *end ? end : "/");
+  return out[0] != 0;
+}
+
+int http_follow(http *h, server *s, char *path, int cap, const char *headers)
+{
+  for (int hop = 0; hop < 6; hop++) {
+    int code = http_ask(h, s, "GET", path, headers ? headers : "", 0);
+    if (code != 301 && code != 302 && code != 303 && code != 307 && code != 308) return code;
+    {
+      char next[1024];
+      server ns;
+      const char *to = http_location(h);
+      http_close(h);
+      if (!to[0] || !place_of(s, path, to, &ns, next, sizeof next)) {
+        str_copy(h->err, sizeof h->err, "The server sent the request on, and the new address does not read.");
+        return -1;
+      }
+      *s = ns;
+      str_copy(path, cap, next);
+    }
+  }
+  str_copy(h->err, sizeof h->err, "The server sent the request on too many times.");
+  return -1;
+}
+
 u8 *http_all(http *h, const server *s, const char *method, const char *path, const char *headers, const char *body, u32 most, u32 *n, int *status)
 {
   u32 cap = 32768;
-  int r, code = http_ask(h, s, method, path, headers, body);
+  server at = *s;
+  char here[1024];
+  int r, code;
+  str_copy(here, sizeof here, path);
+  code = method[0] == 'G' && !body ? http_follow(h, &at, here, sizeof here, headers) : http_ask(h, s, method, path, headers, body);
   *n = 0;
   if (status) *status = code;
   if (code < 0) return 0;
   u8 *p = os_alloc(cap);
   while (p && (r = http_read(h, p + *n, cap - *n - 1, WAIT)) != 0) {
+    if (r == -2) continue;
     if (r < 0) { http_close(h); os_free(p); return 0; }
     *n += (u32)r;
     if (cap - *n > 1) continue;

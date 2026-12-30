@@ -285,7 +285,7 @@ static int read_segment(http *h, const char *url, int seq)
   u32 net_ms = 0, mark;
   if (!split(url, &w)) return 0;
   mark = GetTickCount();
-  int status = http_ask(h, &w.s, "GET", w.path, "", 0);
+  int status = http_follow(h, &w.s, w.path, sizeof w.path, "");
   net_ms += GetTickCount() - mark;
   last_http = status;
   if (status != 200) { http_close(h); if (status > 0) { char t[64]; fmt(t, sizeof t, "сервер ответил %d", status); set_trouble(t); } else set_trouble(http_error(h)); return 0; }
@@ -325,6 +325,7 @@ static void session(int seq, const char *url)
     where w;
     set_step("фильм");
     if (!split(url, &w)) { set_trouble("адрес фильма не читается"); player_state = PLAYER_ERROR; return; }
+    demux.audio_aac = 1;                               /* the MP4 reader hands AAC, not a transport stream */
     if (!mp4_play(h, url, &w.s, w.path, &stop_now, got_video, got_audio, 0)) {
       if (!stopped(seq)) { set_trouble("этот файл MP4 сейчас не открывается"); player_state = PLAYER_ERROR; }
     } else if (!stopped(seq)) {
