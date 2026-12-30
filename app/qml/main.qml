@@ -792,24 +792,28 @@ Item {
             spacing: 8
             height: 56
             SensusButton {
-                width: 210
+                width: 200
+                pixels: Theme.sizeSmall
                 label: video.state_ === "paused" ? "Продолжить" : "Пауза"
                 onTapped: { video.togglePause(); root.savePlace(); }
             }
             SensusButton {
                 width: 110
+                pixels: Theme.sizeSmall
                 visible: video.canSeek()
                 label: "−10 с"
                 onTapped: video.seekBy(-10000)
             }
             SensusButton {
                 width: 110
+                pixels: Theme.sizeSmall
                 visible: video.canSeek()
                 label: "+10 с"
                 onTapped: video.seekBy(10000)
             }
             SensusButton {
                 width: 230
+                pixels: Theme.sizeSmall
                 visible: !!root.nextFilm()
                 label: "Следующая серия"
                 onTapped: { var n = root.nextFilm(); if (n) root.watchFilm(n); }
