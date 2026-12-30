@@ -24,7 +24,7 @@ Rectangle {
                     text: modelData
                     color: index === tabs.current ? Theme.text : Theme.textDim
                     font.family: Theme.font
-                    font.pixelSize: Theme.sizeBody
+                    font.pixelSize: tabs.labels.length > 4 ? Theme.sizeSmall : Theme.sizeBody
                 }
                 Rectangle {
                     anchors.bottom: parent.bottom

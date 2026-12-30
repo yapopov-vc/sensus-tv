@@ -792,7 +792,7 @@ Item {
             spacing: 8
             height: 56
             SensusButton {
-                width: 150
+                width: 210
                 label: video.state_ === "paused" ? "Продолжить" : "Пауза"
                 onTapped: { video.togglePause(); root.savePlace(); }
             }

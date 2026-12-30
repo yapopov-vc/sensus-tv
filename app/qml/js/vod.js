@@ -16,20 +16,30 @@ function isFilm(entry) {
     return fileFilm(entry.url);
 }
 
+function seriesTitle(name, marker) {
+    var s = name || "";
+    var at = marker ? s.toLowerCase().indexOf(marker.toLowerCase()) : -1;
+    var prefix = at > 0 ? trimName(s.substring(0, at)) : "";
+    if (prefix)
+        return prefix;
+    return trimName(s.replace(marker || "", " "));
+}
+
 function episode(name) {
     var s = name || "";
     var m = /(?:^|[\s._-])S(\d{1,2})E(\d{1,3})(?:$|[\s._-])/i.exec(s);
     if (m)
-        return { season: parseInt(m[1], 10), episode: parseInt(m[2], 10), title: trimName(s.replace(m[0], " ")) };
+        return { season: parseInt(m[1], 10), episode: parseInt(m[2], 10), title: seriesTitle(s, m[0]) };
     m = /(?:^|[\s._-])(\d{1,2})x(\d{1,3})(?:$|[\s._-])/i.exec(s);
     if (m)
-        return { season: parseInt(m[1], 10), episode: parseInt(m[2], 10), title: trimName(s.replace(m[0], " ")) };
+        return { season: parseInt(m[1], 10), episode: parseInt(m[2], 10), title: seriesTitle(s, m[0]) };
     m = /(?:сезон|season)\s*(\d{1,2})/i.exec(s);
     var season = m ? parseInt(m[1], 10) : 0;
     var namedSeason = !!m;
+    var seasonMark = m ? m[0] : "";
     m = /(?:серия|episode)\s*(\d{1,3})/i.exec(s);
     if (m || namedSeason)
-        return { season: season, episode: m ? parseInt(m[1], 10) : 0, title: trimName(s.replace(/(?:сезон|season)\s*\d{1,2}/ig, " ").replace(/(?:серия|episode)\s*\d{1,3}/ig, " ")) };
+        return { season: season, episode: m ? parseInt(m[1], 10) : 0, title: seriesTitle(s, seasonMark || (m ? m[0] : "")) };
     return null;
 }
 

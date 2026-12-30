@@ -81,7 +81,15 @@ test('m3u: a positive duration is kept, and a film is not a channel', () => {
     { key: 'c', name: 'Фильм', duration: 200, group: 'Кино', sourceName: 'Дом' },
   ]);
   assert.strictEqual(Vod.only(grouped, 'series').length, 1);
+  assert.strictEqual(Vod.only(grouped, 'series')[0].title, 'Сериал');
   assert.strictEqual(Vod.only(grouped, 'film').length, 1);
+  const chapters = Vod.library([
+    { key: 'e1', name: 'Flash Gordon S01E01 The Planet of Peril', duration: 100, group: '', sourceName: 'Archive' },
+    { key: 'e2', name: 'Flash Gordon S01E02 The Tunnel of Terror', duration: 100, group: '', sourceName: 'Archive' },
+  ]);
+  assert.strictEqual(Vod.only(chapters, 'series').length, 1);
+  assert.strictEqual(Vod.only(chapters, 'series')[0].title, 'Flash Gordon');
+  assert.strictEqual(Vod.only(chapters, 'series')[0].episodes.length, 2);
   assert.strictEqual(Vod.nextEpisode([
     { key: 'a', name: 'Сериал S01E01', group: '' },
     { key: 'b', name: 'Сериал S01E02', group: '' },
