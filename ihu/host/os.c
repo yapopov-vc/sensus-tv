@@ -9,35 +9,46 @@
 const wchar_t *g_data;
 static wchar_t data_dir[300];
 /* crt0's memcpy copies one byte at a time. A 1024x576 NV12 picture is 884736 bytes, and that copy
- * took 272 ms on the car. Aligned loads are the same copy with fewer loads. A wider load is used only
- * when both addresses are aligned to that width. The tail is copied narrowly. No NEON, no unaligned access. */
+ * took 272 ms on the car. A 1280x720 picture is 1382400 bytes and took about 65 ms on test.9.
+ * Aligned loads are the same copy with fewer loads. A wider load is used only when both addresses
+ * are aligned to that width. The head and the tail are copied narrowly. No NEON, no unaligned access. */
 static void *copy_words(void *d, const void *s, size_t n)
 {
   u8 *dst = d;
   const u8 *src = s;
-  if (!(((uintptr_t)dst | (uintptr_t)src) & 7)) {
-    u64 *dw = (u64 *)dst;
-    const u64 *sw = (const u64 *)src;
-    while (n >= 64) {
-      dw[0] = sw[0]; dw[1] = sw[1]; dw[2] = sw[2]; dw[3] = sw[3];
-      dw[4] = sw[4]; dw[5] = sw[5]; dw[6] = sw[6]; dw[7] = sw[7];
-      dw += 8; sw += 8; n -= 64;
+  if ((((uintptr_t)dst ^ (uintptr_t)src) & 7) == 0) {
+    while (n && ((uintptr_t)dst & 7)) { *dst++ = *src++; n--; }
+    if (!((uintptr_t)dst & 7)) {
+      u64 *dw = (u64 *)dst;
+      const u64 *sw = (const u64 *)src;
+      while (n >= 64) {
+        __builtin_prefetch(sw + 16, 0, 3);
+        dw[0] = sw[0]; dw[1] = sw[1]; dw[2] = sw[2]; dw[3] = sw[3];
+        dw[4] = sw[4]; dw[5] = sw[5]; dw[6] = sw[6]; dw[7] = sw[7];
+        dw += 8; sw += 8; n -= 64;
+      }
+      while (n >= 8) { *dw++ = *sw++; n -= 8; }
+      dst = (u8 *)dw;
+      src = (const u8 *)sw;
     }
-    while (n >= 8) { *dw++ = *sw++; n -= 8; }
-    dst = (u8 *)dw;
-    src = (const u8 *)sw;
   }
-  if (!(((uintptr_t)dst | (uintptr_t)src) & 3)) {
-    u32 *dw = (u32 *)dst;
-    const u32 *sw = (const u32 *)src;
-    while (n >= 32) {
-      dw[0] = sw[0]; dw[1] = sw[1]; dw[2] = sw[2]; dw[3] = sw[3];
-      dw[4] = sw[4]; dw[5] = sw[5]; dw[6] = sw[6]; dw[7] = sw[7];
-      dw += 8; sw += 8; n -= 32;
+  if ((((uintptr_t)dst ^ (uintptr_t)src) & 3) == 0) {
+    while (n && ((uintptr_t)dst & 3)) { *dst++ = *src++; n--; }
+    if (!((uintptr_t)dst & 3)) {
+      u32 *dw = (u32 *)dst;
+      const u32 *sw = (const u32 *)src;
+      while (n >= 64) {
+        __builtin_prefetch(sw + 32, 0, 3);
+        dw[0] = sw[0]; dw[1] = sw[1]; dw[2] = sw[2]; dw[3] = sw[3];
+        dw[4] = sw[4]; dw[5] = sw[5]; dw[6] = sw[6]; dw[7] = sw[7];
+        dw[8] = sw[8]; dw[9] = sw[9]; dw[10] = sw[10]; dw[11] = sw[11];
+        dw[12] = sw[12]; dw[13] = sw[13]; dw[14] = sw[14]; dw[15] = sw[15];
+        dw += 16; sw += 16; n -= 64;
+      }
+      while (n >= 4) { *dw++ = *sw++; n -= 4; }
+      dst = (u8 *)dw;
+      src = (const u8 *)sw;
     }
-    while (n >= 4) { *dw++ = *sw++; n -= 4; }
-    dst = (u8 *)dw;
-    src = (const u8 *)sw;
   }
   while (n--) *dst++ = *src++;
   return d;
