@@ -215,7 +215,7 @@ def relay():
 
 
 def pictures():
-    """a full queue and a full row drop a picture, and a redraw is asked only when a picture is due"""
+    """a full input queue refuses a picture at once, a full row drops the oldest waiting picture, and a redraw is asked only when a picture is due"""
     import subprocess
     import tempfile
     root = Path(__file__).resolve().parents[1]

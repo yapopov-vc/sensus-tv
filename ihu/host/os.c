@@ -9,17 +9,31 @@
 const wchar_t *g_data;
 static wchar_t data_dir[300];
 /* crt0's memcpy copies one byte at a time. A 1024x576 NV12 picture is 884736 bytes, and that copy
- * took 272 ms on the car. Words, when both sides are aligned, are the same copy in a quarter of the loads. */
+ * took 272 ms on the car. Aligned loads are the same copy with fewer loads. A wider load is used only
+ * when both addresses are aligned to that width. The tail is copied narrowly. No NEON, no unaligned access. */
 static void *copy_words(void *d, const void *s, size_t n)
 {
   u8 *dst = d;
   const u8 *src = s;
+  if (!(((uintptr_t)dst | (uintptr_t)src) & 7)) {
+    u64 *dw = (u64 *)dst;
+    const u64 *sw = (const u64 *)src;
+    while (n >= 64) {
+      dw[0] = sw[0]; dw[1] = sw[1]; dw[2] = sw[2]; dw[3] = sw[3];
+      dw[4] = sw[4]; dw[5] = sw[5]; dw[6] = sw[6]; dw[7] = sw[7];
+      dw += 8; sw += 8; n -= 64;
+    }
+    while (n >= 8) { *dw++ = *sw++; n -= 8; }
+    dst = (u8 *)dw;
+    src = (const u8 *)sw;
+  }
   if (!(((uintptr_t)dst | (uintptr_t)src) & 3)) {
     u32 *dw = (u32 *)dst;
     const u32 *sw = (const u32 *)src;
-    while (n >= 16) {
+    while (n >= 32) {
       dw[0] = sw[0]; dw[1] = sw[1]; dw[2] = sw[2]; dw[3] = sw[3];
-      dw += 4; sw += 4; n -= 16;
+      dw[4] = sw[4]; dw[5] = sw[5]; dw[6] = sw[6]; dw[7] = sw[7];
+      dw += 8; sw += 8; n -= 32;
     }
     while (n >= 4) { *dw++ = *sw++; n -= 4; }
     dst = (u8 *)dw;

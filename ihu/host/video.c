@@ -10,6 +10,7 @@
  * When the row is full the oldest waiting picture is dropped and the decoder buffer goes back. The parameter numbers and structures were read out of the unit's DLLs.
  * Structures are arrays of 32-bit words here. */
 #include "unit.h"
+#include "player.h"
 
 /* ---- what is asked for ---- */
 static struct { int w, h; } want, now;                 /* now: what the open decoder was opened for */
@@ -20,7 +21,13 @@ volatile int video_state;
 
 static volatile int picture_mode, taking;              /* taking: the picture thread has a buffer of the decoder in its hands */
 static u32 copy_ms;                                    /* the last copy out of the decoder, for the diagnostics */
+static u32 pictures_out, pictures_copied, pictures_plain;
 u32 video_copy_ms(void) { return copy_ms; }
+void video_copy_clear(void) { copy_ms = 0; pictures_out = pictures_copied = pictures_plain = 0; }
+void video_picture_stats(u32 *out, u32 *copied, u32 *plain)
+{
+  *out = pictures_out; *copied = pictures_copied; *plain = pictures_plain;
+}
 
 /* the times of the pictures that are inside the decoder. They go in in the order of the stream and come out in the order they are shown, so
  * the next one out has the smallest */
@@ -315,15 +322,49 @@ static DWORD decoder(void *unused)
 }
 
 /* ---- the thread that takes the pictures ---- */
-static void keep(const omx_buffer *b)
+static u32 picture_ms(const omx_buffer *b)
+{
+  return time_out((u32)(((u64)b->time_hi << 32 | b->time_lo) >> 3) / 125u);
+}
+
+/* The time of the next picture already waiting, without taking it out of the time row. */
+static int next_picture_ms(u32 *ms)
+{
+  omx_buffer *b = 0;
+  u32 told;
+  int least = -1;
+  lock_in(&lk);
+  if (out_got != out_put) b = out_full[out_got % 64];
+  lock_out(&lk);
+  if (!b || !b->filled) return 0;
+  told = (u32)(((u64)b->time_hi << 32 | b->time_lo) >> 3) / 125u;
+  lock_in(&lk);
+  for (int i = 0; i < insides; i++) if (inside[i] == told) least = i;
+  if (least < 0) for (int i = 0; i < insides; i++) if (least < 0 || inside[i] < inside[least]) least = i;
+  if (least < 0 && !told) { lock_out(&lk); return 0; } /* the next time is not known: copy this picture */
+  *ms = least >= 0 ? inside[least] : told;
+  lock_out(&lk);
+  return 1;
+}
+
+/* A picture the screen will not show is not copied. A late picture is copied when it is the newest one due. */
+static int picture_shown(u32 ms)
+{
+  u32 clock = player_clock(), next;
+  if ((int)(ms - clock) > 0) return 1;                 /* its time has not come: the screen will show it */
+  if (!next_picture_ms(&next)) return 1;               /* the newest picture out, including a late one */
+  return (int)(next - clock) > 0;                      /* the next one is not due yet: this is the newest due */
+}
+
+static int keep(const omx_buffer *b, u32 ms)
 {
   const u32 *p = port[1];
-  u32 line = p[14], lines = p[15] ? p[15] : p[13], w = (u32)now.w, h = (u32)now.h, t = GetTickCount();
+  u32 line = p[14], lines = p[15] ? p[15] : p[13], w = (u32)now.w, h = (u32)now.h, t;
   static u32 most, sum, count, told;
   if (!line) line = (w + 31) & ~31u;
-  if (b->room && line * lines + line * h / 2 > b->room) { LOGE("[video] a picture smaller than it should be: %u bytes, row %u, rows %u", b->room, line, lines); return; }
+  if (b->room && line * lines + line * h / 2 > b->room) { LOGE("[video] a picture smaller than it should be: %u bytes, row %u, rows %u", b->room, line, lines); return 0; }
   u8 *placed = frames_place((int)w, (int)h);
-  if (!placed) return;
+  if (!placed) return 0;
   const u8 *y = b->data + b->offset, *uv = y + line * lines;
   u8 *o = placed;
   t = GetTickCount();
@@ -336,12 +377,12 @@ static void keep(const omx_buffer *b)
   }
   t = GetTickCount() - t;
   copy_ms = t;
-  u32 ms = time_out((u32)(((u64)b->time_hi << 32 | b->time_lo) >> 3) / 125u);
   if (picture_mode) frames_commit(ms, (int)w, (int)h);
   if (t > most) most = t;
   sum += t;
   if (!told) { told = 1; LOG("[video] taking a picture over: %u ms", t); }
   if (++count == 300) { LOG("[video] taking a picture over: %u ms on average, %u at most", sum / 300, most); count = sum = most = 0; }
+  return 1;
 }
 
 static DWORD taker(void *unused)
@@ -357,9 +398,13 @@ static DWORD taker(void *unused)
       if (!b) break;
       if (!run) continue;
       if (b->filled) {
+        u32 ms;
         if (!ready_told) { ready_told = 1; LOG("[video] the first picture has come out: %u bytes, flags %x, time %u %u us", b->filled, b->flags, b->time_hi, b->time_lo); }
         broken = 0;                                    /* it copes */
-        keep(b);
+        ms = picture_ms(b);
+        pictures_out++;
+        if (picture_shown(ms) && keep(b, ms)) pictures_copied++;
+        else pictures_plain++;                         /* the buffer goes back at once, without a copy */
       } else LOGD("[video] an empty buffer has come out, flags %x", b->flags);
       b->filled = 0; b->offset = 0; b->flags = 0;
       int e = picture_mode ? dec->fill(dec, b) : 0;
@@ -387,7 +432,19 @@ void video_start(int w, int h)
   frames_reset();
   frames_want(1);
   frames_live(picture_mode);
+  video_copy_clear();
   if (!hold) video_state = VIDEO_FINE;
+  SetEvent(work);
+}
+
+void video_restart(void)
+{
+  if (!work || !wanted) return;
+  LOG("[video] the decoder starts again at the next key picture");
+  lock_in(&lk); asked++; lock_out(&lk);
+  frames_reset();
+  frames_want(1);
+  frames_live(0);
   SetEvent(work);
 }
 

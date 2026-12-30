@@ -419,8 +419,8 @@ static void player_tell(void)
     if (s == PLAYER_ERROR && t[0]) LOG("[player] trouble: %s", t);
   }
   if (++detail_beats >= 50) {                          /* once a second, for the diagnostics */
-    char d[768];
-    wchar_t w[768];
+    char d[1024];
+    wchar_t w[1024];
     detail_beats = 0;
     player_detail(d, sizeof d);
     int k = utf8(d, (int)strlen(d), w);

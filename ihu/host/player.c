@@ -6,8 +6,9 @@
  *                                 +-> aac.c -> sound.c -> waveOut
  *
  * One thread does all the fetching. It waits when the sound's ring is full, so the sound is read no faster than it is played.
- * A picture that does not fit in the decoder's queue is dropped, and the sound keeps moving. A live stream is begun three
- * segments before its end. */
+ * While the decoder runs, every compressed picture is given to it. If the queue of 64 fills, the player skips to the next
+ * key picture, starts the decoder again, and does not drop one picture from the middle of the chain. The sound keeps moving.
+ * A live stream is begun three segments before its end. */
 #include "unit.h"
 #include "player.h"
 #include "media.h"
@@ -30,6 +31,7 @@ static int video_on, any_video, sound_asked;
 static u32 first_ms, first_tick, audio_ms, audio_part, aac_bad, segments_read, segments_begun, bytes_read;
 static int last_http, playlist_ok;
 static u32 video_pushed, audio_frames, video_drops;
+static int seek_key;                                   /* the queue filled: wait for a key picture, then start the decoder again */
 static int max_height = DEFAULT_HEIGHT;
 static int chosen_w, chosen_h, chosen_bw;
 static u32 segment_ms, shown_window, shown_rate, shown_tick;
@@ -197,13 +199,32 @@ static void got_video(void *ctx, const u8 *p, u32 n, u32 ms)
     video_start(w, h);
     decoder_w = w; decoder_h = h;
     video_on = 1;
+    seek_key = 0;
     set_step("декодер");
   }
-  /* a full queue is not waited on: the picture is dropped and the sound keeps moving */
-  if (!video_push(p, n, ms, has_key(p, n))) {
-    video_drops++;
-    if (video_drops == 1 || video_drops % 50 == 0) LOG("[player] a picture is dropped: the decoder queue is full, %u so far", video_drops);
-    return;
+  /* the sound is not waited on. A full queue does not drop one picture from the chain: skip to the next key and start again */
+  {
+    int key = has_key(p, n);
+    if (seek_key) {
+      if (!key) {
+        video_drops++;
+        if (video_drops == 1 || video_drops % 50 == 0) LOG("[player] skipping to the next key picture, %u so far; очередь %d", video_drops, frames_queued());
+        return;
+      }
+      video_restart();
+      seek_key = 0;
+      LOG("[player] the decoder starts again at a key picture");
+    }
+    if (!video_push(p, n, ms, key)) {
+      video_drops++;
+      if (key) {
+        video_restart();
+        if (video_push(p, n, ms, key)) { video_pushed++; mark_playing(); return; }
+      }
+      seek_key = 1;
+      LOG("[player] the decoder queue is full: skip to the next key picture, %u so far; очередь %d", video_drops, frames_queued());
+      return;
+    }
   }
   video_pushed++;
   mark_playing();
@@ -240,6 +261,9 @@ static void begin(void)
   audio_ms = audio_part = aac_bad = segments_read = segments_begun = bytes_read = 0;
   last_http = playlist_ok = 0;
   video_pushed = audio_frames = video_drops = 0;
+  seek_key = 0;
+  video_copy_clear();
+  picture_upload_clear();
   segment_ms = shown_window = shown_rate = 0;
   shown_tick = GetTickCount();
   decoder_w = decoder_h = 0;
@@ -415,15 +439,22 @@ int player_frames(void) { return picture_on && video_on && video_due(player_cloc
 const char *player_trouble(void) { return trouble; }
 void player_detail(char *out, int cap)
 {
-  u32 shown = 0, skipped = 0, row_drops = 0;
+  u32 shown = 0, skipped = 0, row_drops = 0, out_n = 0, copied = 0, plain = 0;
+  static u32 told_tick;
   if (picture_on && GetTickCount() - shown_tick >= 1000) { shown_rate = shown_window; shown_window = 0; shown_tick = GetTickCount(); }
   video_counts(&shown, &skipped, &row_drops);
+  video_picture_stats(&out_n, &copied, &plain);
   const char *v = !picture_on ? "не показывается" : video_state == VIDEO_HELD ? "декодер не тронут после сбоя" : video_state == VIDEO_BROKEN ? "декодер не работает" : video_on ? "декодер работает" : "ждёт";
   const char *s = sound_state == SOUND_ON ? "играет" : sound_state == SOUND_REFUSED ? "машина не дала звук" : sound_state == SOUND_TAKEN ? "звук забран" : sound_state == SOUND_ASKING ? "запрошен" : "нет";
   const char *where = step[0] ? step : "нет";
-  fmt(out, cap, "шаг: %s; HTTP %d; плейлист %s; сегментов %u (начато %u); байт %u; сегмент %u мс; вариант %dx%d %d бит/с; декодер %dx%d; кадров/с %u; видео: %s, кадров %u (пропущено %u, ряд сброшено %u, в декодер %u, сброшено %u); копия %u мс; звук: %s, кадров AAC %u (ошибок %u)%s%s",
+  fmt(out, cap, "шаг: %s; HTTP %d; плейлист %s; сегментов %u (начато %u); байт %u; сегмент %u мс; вариант %dx%d %d бит/с; декодер %dx%d; кадров/с %u; видео: %s, кадров %u (пропущено %u, ряд сброшено %u, в декодер %u, сброшено %u); очередь %d; декодер отдал %u; скопировано %u; без копии %u; копия %u мс; текстура %u мс; звук: %s, кадров AAC %u (ошибок %u)%s%s",
       where, last_http, playlist_ok ? "есть" : "нет", segments_read, segments_begun, bytes_read, segment_ms,
       chosen_w, chosen_h, chosen_bw, decoder_w, decoder_h, shown_rate,
-      v, shown, skipped, row_drops, video_pushed, video_drops, video_copy_ms(), s, audio_frames, aac_bad,
+      v, shown, skipped, row_drops, video_pushed, video_drops, frames_queued(), out_n, copied, plain, video_copy_ms(), picture_upload_ms(), s, audio_frames, aac_bad,
       trouble[0] ? "; " : "", trouble[0] ? trouble : "");
+  if (video_on && GetTickCount() - told_tick >= 1000) {
+    told_tick = GetTickCount();
+    LOG("[player] очередь %d; декодер отдал %u; скопировано %u; без копии %u; сброшено %u; кадров/с %u; копия %u мс; текстура %u мс",
+        frames_queued(), out_n, copied, plain, video_drops, shown_rate, video_copy_ms(), picture_upload_ms());
+  }
 }

@@ -59,6 +59,9 @@ extern volatile int video_state;
 const u8 *video_take(u32 ms, const u8 **uv, int *w, int *h, int *fresh);
 void video_counts(u32 *shown, u32 *skipped, u32 *dropped);
 u32 video_copy_ms(void);                               /* the last copy of a picture out of the decoder */
+void video_copy_clear(void);                           /* a session begins: the last copy time is not this session's */
+void video_restart(void);                              /* the decoder starts again at the next key picture */
+void video_picture_stats(u32 *out, u32 *copied, u32 *plain);
 void frames_wake(HANDLE event);
 void frames_want(int on);
 void frames_live(int on);

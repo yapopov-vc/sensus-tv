@@ -31,6 +31,9 @@ GL(X)
 
 static int loaded, broken, ready, tex_w, tex_h;
 static unsigned program, texture[2];
+static u32 upload_ms;
+u32 picture_upload_ms(void) { return upload_ms; }
+void picture_upload_clear(void) { upload_ms = 0; }
 
 static int load(void)
 {
@@ -113,10 +116,12 @@ void picture_draw(int x, int y, int w, int h)
     float l = (float)x + ((float)w - fw) / 2, t = (float)y + ((float)h - fh) / 2;
     float at[16] = { l, t, 0, 0, l + fw, t, 1, 0, l, t + fh, 0, 1, l + fw, t + fh, 1, 1 };
     int news = pw != tex_w || ph != tex_h;
+    u32 upload_at = 0;
     glBindBuffer(ARRAY_BUFFER, 0);
     glEnableVertexAttribArray(0);
     glUseProgram(program);
     glPixelStorei(ALIGNMENT, 1);
+    if (news || fresh) upload_at = GetTickCount();
     glActiveTexture(TEXTURE0 + 1);
     glBindTexture(TEXTURE_2D, texture[1]);
     if (news) glTexImage2D(TEXTURE_2D, 0, LUMINANCE_ALPHA, pw / 2, ph / 2, 0, LUMINANCE_ALPHA, UNSIGNED_BYTE, uv);
@@ -125,6 +130,7 @@ void picture_draw(int x, int y, int w, int h)
     glBindTexture(TEXTURE_2D, texture[0]);
     if (news) glTexImage2D(TEXTURE_2D, 0, LUMINANCE, pw, ph, 0, LUMINANCE, UNSIGNED_BYTE, luma);
     else if (fresh) glTexSubImage2D(TEXTURE_2D, 0, 0, 0, pw, ph, LUMINANCE, UNSIGNED_BYTE, luma);
+    if (news || fresh) upload_ms = GetTickCount() - upload_at;
     if (fresh) player_shown();
     if (news) LOG("[picture] %dx%d into %d,%d %dx%d", pw, ph, x, y, w, h);
     tex_w = pw; tex_h = ph;

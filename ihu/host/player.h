@@ -20,6 +20,8 @@ int player_frames(void);                               /* a picture is due: the 
 const char *player_trouble(void);                      /* why it does not play, for the page */
 void player_detail(char *out, int cap);                /* for the diagnostics */
 void picture_draw(int x, int y, int w, int h);         /* picture.c, inside Qt's afterRendering */
+u32 picture_upload_ms(void);                           /* the last upload of a picture into the textures */
+void picture_upload_clear(void);
 #ifdef __cplusplus
 }
 #endif
