@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Films and series from the user's playlists. The list does not promise seek or MP4 playback.
+// Films and series from the user's playlists. Resume is offered only for an MP4 with a saved place.
 import QtQuick 2.0
 import "../js/theme.js" as Theme
 import "../js/vod.js" as Vod
@@ -9,11 +9,17 @@ Item {
     id: view
     clip: true
     property var films: []
-    property var rows: Vod.library(films)
+    property string mode: "films"
+    property var rows: Vod.only(Vod.library(films), mode === "series" ? "series" : "film")
     property var openSeries: null
     property var card: null
     signal watch(var film)
+    signal resume(var film)
     signal addPlaylist()
+    property var places: ({})
+    function resumeMs(key) {
+        return places && places[key] ? places[key] : 0;
+    }
 
     function showCard(film) {
         card = film;
@@ -37,7 +43,7 @@ Item {
                 Text {
                     width: parent.width
                     wrapMode: Text.WordWrap
-                    text: "Фильмов пока нет. Добавьте свой плейлист или библиотеку своего сервера."
+                    text: view.mode === "series" ? "Сериалов пока нет. Серия попадает сюда, когда в названии есть сезон или серия." : "Фильмов пока нет. Добавьте свой плейлист или библиотеку своего сервера."
                     color: Theme.textDim
                     font.family: Theme.font
                     font.pixelSize: Theme.sizeBody
@@ -188,6 +194,11 @@ Item {
                 label: "Смотреть"
                 primary: true
                 onTapped: if (view.card) view.watch(view.card)
+            }
+            SensusButton {
+                label: "Продолжить"
+                visible: view.card && Vod.fileFilm(view.card.url) && view.resumeMs(view.card.key) > 0
+                onTapped: if (view.card) view.resume(view.card)
             }
             SensusButton {
                 label: "К списку"

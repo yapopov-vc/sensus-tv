@@ -43,6 +43,7 @@ Item {
     property string carSource: "предпросмотр"  // where the car signal comes from, for diagnostics
     property string unitInfo: ""             // which head unit, for diagnostics
     property string playerDetail: ""         // what the unit's player does, for diagnostics
+    property string playerClock: ""          // "time span seekable" from the unit
 
     // ---- told to the host ------------------------------------------------------------------
     signal wantsFullScreen()
@@ -57,6 +58,7 @@ Item {
     signal wantsVariant(int width, int height, int bandwidth)
     signal wantsStop()
     signal wantsPause(int paused)           // int, not bool: the unit's host takes int and QString only
+    signal wantsSeek(int ms)
     signal videoPlace(int x, int y, int w, int h, int picture)
     signal logLine(string line)
 
@@ -64,6 +66,9 @@ Item {
     property var catalog: ({ packs: [] })
     property var model: ({ sources: [], favorites: {} })
     property var parsed: ({})               // playlist source id -> M3u.parse()
+    property var playlistMiss: ({})         // source id -> 1 when the last fetch failed
+    property var playlistBusy: ({})         // source id -> 1 while that playlist fetch is in flight
+    property int pendingSeek: 0
     property var guides: ({})               // source id -> Xmltv.parse()
     property var channels: []
     property var films: []
@@ -155,10 +160,14 @@ Item {
         var r;
         try { r = JSON.parse(fetched); } catch (e) { return; }
         var cb = callbacks[r.id];
+        var ok = r.status === 200 && !!r.text;
         if (cb) {
             delete callbacks[r.id];
             cb(r);
         }
+        if (ok)
+            retryPlaylists();
+        r.text = "";
     }
     onUsbChanged: {
         try { usbInfo = JSON.parse(usb); } catch (e) { usbInfo = { present: false, files: [] }; }
@@ -176,21 +185,39 @@ Item {
                 loadPlaylist(model.sources[i]);
     }
 
+    function retryPlaylists() {
+        for (var id in playlistMiss) {
+            if (playlistBusy[id])
+                continue;
+            var src = Sources.findSource(model, id);
+            if (src)
+                loadPlaylist(src);
+            return;
+        }
+    }
+
     function loadPlaylist(src) {
         if (src.text) {
             var p = M3u.parse(src.text, src.url || src.fileUrl || "");
+            src.text = src.url ? "" : src.text;
             parsed[src.id] = p;
+            delete playlistMiss[src.id];
             loadGuide(src, p);
             return;
         }
-        if (!src.url)
+        if (!src.url || playlistBusy[src.id])
             return;
+        playlistBusy[src.id] = 1;
         request("fetch", src.url, function (r) {
-            if (r.status !== 200) {
+            delete playlistBusy[src.id];
+            if (r.status !== 200 || !r.text) {
+                playlistMiss[src.id] = 1;
                 toast.show("Список не загрузился: " + (r.error || ("HTTP " + r.status)));
                 return;
             }
             var p2 = M3u.parse(r.text, r.url || src.url);
+            r.text = "";
+            delete playlistMiss[src.id];
             parsed[src.id] = p2;
             if (!p2.channels.length)
                 toast.show("В списке нет записей, которые можно показать.");
@@ -345,7 +372,7 @@ Item {
             loadPlaylist(Sources.findSource(model, filmId));
             save();
             rebuild();
-            toast.show("Фильм добавлен. Перемотки и продолжения пока нет.");
+            toast.show("Фильм добавлен.");
             return;
         }
         if (Sources.addPack(model, catalog, packId)) {
@@ -530,14 +557,26 @@ Item {
         }
         if (Vod.fileFilm(ch.url)) {
             video.play(ch.url);
+            seekTimer.start();
             return;
         }
         request("fetch", ch.url, function (r) {
             if (token !== tuneToken)
                 return;
             var url = ch.url;
+            if (r.status !== 200 || !r.text) {
+                filmRefuse = ch.film ? "Этот файл сейчас не открывается." : "";
+                if (!ch.film)
+                    video.play(ch.url);
+                return;
+            }
             if (r.status === 200 && Hls.isMaster(r.text)) {
                 var v = Hls.choose(Hls.variants(r.text, r.url || ch.url), maxHeight);
+                if (!v) {
+                    filmRefuse = "Нет потока в пределах выбранной высоты.";
+                    video.stop();
+                    return;
+                }
                 if (v) {
                     url = v.uri;
                     quality = v.width && v.height ? v.width + "x" + v.height : (v.height ? v.height + "p" : "");
@@ -570,10 +609,35 @@ Item {
     }
 
     function watchFilm(film) {
+        pendingSeek = 0;
         currentKey = film.key;
         model.last = film.key;
         save();
         playChannel(film);
+    }
+
+    function resumeFilm(film) {
+        var places = model.places || ({});
+        pendingSeek = places[film.key] || 0;
+        currentKey = film.key;
+        model.last = film.key;
+        save();
+        playChannel(film);
+    }
+
+    function savePlace() {
+        if (!filmWatch || !currentKey)
+            return;
+        if (!model.places)
+            model.places = {};
+        var at = video.positionMs();
+        if (at > 0)
+            model.places[currentKey] = at;
+        save();
+    }
+
+    function nextFilm() {
+        return Vod.nextEpisode(films, currentKey);
     }
 
     function step(delta) {
@@ -605,6 +669,24 @@ Item {
         else if (event.key === Qt.Key_MediaTogglePlayPause || event.key === Qt.Key_MediaPlay || event.key === Qt.Key_MediaPause) steering("playpause");
         else return;
         event.accepted = true;
+    }
+
+    Timer {
+        interval: 15000; running: true; repeat: true
+        onTriggered: root.retryPlaylists()
+    }
+
+    Timer {
+        id: seekTimer
+        interval: 800
+        repeat: true
+        onTriggered: {
+            if (root.pendingSeek > 0 && video.canSeek()) {
+                video.seekMs(root.pendingSeek);
+                root.pendingSeek = 0;
+                stop();
+            }
+        }
     }
 
     Timer {
@@ -655,6 +737,8 @@ Item {
             onWantsPlay: root.wantsPlay(url)
             onWantsStop: root.wantsStop()
             onWantsPause: root.wantsPause(paused ? 1 : 0)
+            onWantsSeek: root.wantsSeek(ms)
+            hostClock: root.playerClock
             onPlaced: root.videoPlace(x, y, w, h, picture ? 1 : 0)
         }
 
@@ -690,7 +774,7 @@ Item {
             testBadge: root.testOverride
             onPrevious: root.step(-1)
             onNext: root.step(1)
-            onPlayPause: video.togglePause()
+            onPlayPause: { video.togglePause(); root.savePlace(); }
             onToggleFavorite: {
                 if (!root.current) return;
                 Sources.toggleFavorite(root.model, root.current.key);
@@ -700,13 +784,45 @@ Item {
             onExpand: root.wantsFullScreen()
         }
 
+        Row {
+            id: filmControls
+            visible: root.filmWatch && root.full && !root.videoOnly
+            x: Theme.pad
+            y: nowBar.y + nowBar.height
+            spacing: 8
+            height: 56
+            SensusButton {
+                width: 150
+                label: video.state_ === "paused" ? "Продолжить" : "Пауза"
+                onTapped: { video.togglePause(); root.savePlace(); }
+            }
+            SensusButton {
+                width: 110
+                visible: video.canSeek()
+                label: "−10 с"
+                onTapped: video.seekBy(-10000)
+            }
+            SensusButton {
+                width: 110
+                visible: video.canSeek()
+                label: "+10 с"
+                onTapped: video.seekBy(10000)
+            }
+            SensusButton {
+                width: 180
+                visible: !!root.nextFilm()
+                label: "Следующая серия"
+                onTapped: { var n = root.nextFilm(); if (n) root.watchFilm(n); }
+            }
+        }
+
         TabBar {
             id: tabs
             objectName: "tabs"
             visible: root.full && !root.videoOnly
-            y: nowBar.y + nowBar.height
+            y: filmControls.visible ? filmControls.y + filmControls.height : nowBar.y + nowBar.height
             width: parent.width
-            labels: root.films.length > 0 ? ["Каналы", "Фильмы", "Источники", "Настройки"] : ["Каналы", "Программа", "Источники", "Настройки"]
+            labels: ["Каналы", "Фильмы", "Сериалы", "Источники", "Настройки"]
             current: root.tab
             onPicked: root.tab = index
         }
@@ -724,8 +840,7 @@ Item {
                 visible: root.tab === 0
                 channels: root.channels
                 currentKey: root.currentKey
-                offerGuide: root.films.length > 0
-                onGuideWanted: root.page = "guide"
+                offerGuide: false
                 onPicked: { root.filmWatch = false; root.filmRefuse = ""; root.tune(index); }
                 onFavoriteToggled: {
                     Sources.toggleFavorite(root.model, root.channels[index].key);
@@ -733,24 +848,29 @@ Item {
                     root.rebuild();
                 }
             }
-            GuideView {
+            FilmsView {
                 anchors.fill: parent
-                visible: root.tab === 1 && root.films.length === 0
-                channelName: root.current && !root.current.film ? root.current.name : ""
-                programmes: root.tab === 1 && root.films.length === 0 ? root.upcoming(root.current, 24) : []
-                hasGuide: !!root.guideOf(root.current)
-                now: root.now
+                visible: root.tab === 1
+                mode: "films"
+                films: root.films
+                places: root.model.places || ({})
+                onWatch: root.watchFilm(film)
+                onResume: root.resumeFilm(film)
+                onAddPlaylist: root.openPage("add")
             }
             FilmsView {
                 anchors.fill: parent
-                visible: root.tab === 1 && root.films.length > 0
+                visible: root.tab === 2
+                mode: "series"
                 films: root.films
+                places: root.model.places || ({})
                 onWatch: root.watchFilm(film)
+                onResume: root.resumeFilm(film)
                 onAddPlaylist: root.openPage("add")
             }
             SourcesView {
                 anchors.fill: parent
-                visible: root.tab === 2
+                visible: root.tab === 3
                 rows: root.started ? root.sourceRowsFor(root.revision, root.channels) : []
                 onAddTapped: root.openPage("add")
                 onPackTapped: root.addPack(packId)
@@ -758,7 +878,7 @@ Item {
             }
             SettingsView {
                 anchors.fill: parent
-                visible: root.tab === 3
+                visible: root.tab === 4
                 version: root.version
                 revealed: root.testRevealed
                 testOverride: root.testOverride
@@ -825,7 +945,7 @@ Item {
 
         Item {
             anchors.fill: parent
-            visible: root.page === "guide"
+            visible: false
             Rectangle { anchors.fill: parent; color: Theme.bg }
             SensusButton {
                 x: Theme.pad

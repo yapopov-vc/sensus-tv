@@ -11,6 +11,10 @@ void player_start(void);                               /* once */
 void player_play(const char *url);                     /* an HLS master or media playlist, http or https */
 void player_stop(void);
 void player_pause(int paused);
+void player_seek(int ms);                               /* films: jump to this time, in ms */
+u32 player_time(void);
+u32 player_span(void);
+int player_can_seek(void);
 void player_picture(int on);                           /* the page shows the picture: the car allows it, or the test override, and nothing covers it */
 void player_max_height(int height);                    /* the Settings choice, for a master playlist the host still has to open */
 void player_variant(int w, int h, int bw);             /* what the page chose, for the diagnostics */

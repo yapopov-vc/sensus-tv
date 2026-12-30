@@ -151,7 +151,7 @@ Rectangle {
             switch (shell.smokeStep++) {
             case 0: bridge.shot("channels"); check(a.pictureAllowed === a.testOverride, "picture before the first car signal"); break;
             case 1: a.tab = 1; break;
-            case 2: bridge.shot("guide"); a.tab = 2; break;
+            case 2: bridge.shot("films"); a.tab = 3; break;
             case 3: bridge.shot("sources"); a.addPack("intl-public"); break;
             case 4: a.openPage("add"); break;
             case 5: bridge.shot("add"); shell.setCar(0); a.openPage("url"); break;
@@ -159,7 +159,7 @@ Rectangle {
             case 7: bridge.shot("usb"); a.closePages(); a.setTestOverride(true); shell.setCar(1); break;
             case 8: bridge.shot("override-driving"); check(a.pictureAllowed, "override shows the picture while restricted"); a.setTestOverride(false); break;
             case 9: bridge.shot("restricted"); check(!a.pictureAllowed, "no picture while restricted without the override"); shell.steer("next"); break;
-            case 10: a.tab = 3; a.testRevealed = true; break;
+            case 10: a.tab = 4; a.testRevealed = true; break;
             case 11: bridge.shot("settings"); a.setMaxHeight(1080); check(a.maxHeight === 1080, "resolution choice"); a.setMaxHeight(720); a.openPage("diagnostics"); break;
             case 12: bridge.shot("diagnostics"); a.closePages(); shell.fullScreen = false; break;
             case 13: bridge.shot("widget"); break;

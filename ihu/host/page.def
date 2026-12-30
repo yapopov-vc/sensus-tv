@@ -11,5 +11,6 @@ wantsMaxHeight(int)             tv_max_height
 wantsVariant(int,int,int)       tv_variant
 wantsStop()                     tv_stop
 wantsPause(int)                 tv_pause
+wantsSeek(int)                  tv_seek
 videoPlace(int,int,int,int,int) tv_video_place
 logLine(QString)                tv_log

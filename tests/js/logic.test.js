@@ -72,7 +72,24 @@ test('m3u: a positive duration is kept, and a film is not a channel', () => {
   assert.strictEqual(Vod.isFilm(p.channels[1]), true);
   assert.strictEqual(Vod.isFilm(p.channels[3]), false);
   assert.strictEqual(Vod.episode('Сериал S01E02').episode, 2);
+  assert.strictEqual(Vod.episode('Сериал сезон 1').season, 1);
+  assert.strictEqual(Vod.episode('Сериал серия 3').episode, 3);
   assert.strictEqual(Vod.episode('Выпуск 4'), null);
+  const grouped = Vod.library([
+    { key: 'a', name: 'Сериал S01E01', duration: 100, group: '', sourceName: 'Дом' },
+    { key: 'b', name: 'Сериал S01E02', duration: 100, group: '', sourceName: 'Дом' },
+    { key: 'c', name: 'Фильм', duration: 200, group: 'Кино', sourceName: 'Дом' },
+  ]);
+  assert.strictEqual(Vod.only(grouped, 'series').length, 1);
+  assert.strictEqual(Vod.only(grouped, 'film').length, 1);
+  assert.strictEqual(Vod.nextEpisode([
+    { key: 'a', name: 'Сериал S01E01', group: '' },
+    { key: 'b', name: 'Сериал S01E02', group: '' },
+  ], 'a').key, 'b');
+  assert.strictEqual(Vod.nextEpisode([
+    { key: 'a', name: 'Сериал S01E01', group: '' },
+    { key: 'b', name: 'Сериал S01E02', group: '' },
+  ], 'b'), null);
   assert.strictEqual(Vod.durationText(5400), '1 ч 30 мин');
   assert.strictEqual(Vod.refusal(p.channels[1].url), '');
   assert.ok(Vod.refusal('https://example.org/film.mpd').indexOf('DASH') >= 0);
@@ -118,7 +135,7 @@ test('hls: variants and the choice for the IHU decoder', () => {
   assert.strictEqual(Hls.choose(v, 999).height, 720);
   assert.strictEqual(Hls.DEFAULT_MAX_HEIGHT, 720);
   const only1080 = Hls.variants('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,CODECS="avc1.640028",RESOLUTION=1920x1080\nonly.m3u8\n', 'https://a.ru/i.m3u8');
-  assert.strictEqual(Hls.choose(only1080, 720).uri, 'https://a.ru/only.m3u8');
+  assert.strictEqual(Hls.choose(only1080, 720), null);
   assert.strictEqual(Hls.choose(Hls.variants('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS="hvc1.1",RESOLUTION=1280x720\nh.m3u8\n', 'https://a.ru/i.m3u8'), 720), null);
   const low = Hls.pick(v, { maxWidth: 1280, maxHeight: 720, maxBandwidth: 3000000 });
   assert.strictEqual(low.uri, 'https://live.smotrim.ru/vgtrk/0/russia1-hd/576p.m3u8');
@@ -198,10 +215,13 @@ test('sources: own playlists, favorites, persistence', () => {
   const catalog = Sources.parseCatalog(catalogText);
   const state = Sources.defaultState(catalog);
   const text = '#EXTM3U\n#EXTINF:-1 group-title="Home",My cam\nhttps://media.example.org/cam.m3u8\n';
-  const id = Sources.addPlaylist(state, { url: 'https://media.example.org/list.m3u', origin: 'url' });
+  const id = Sources.addPlaylist(state, { url: 'https://media.example.org/list.m3u', text: text, origin: 'url' });
   const fileId = Sources.addPlaylist(state, { text, fileName: 'my.m3u', origin: 'usb' });
   assert.strictEqual(Sources.findSource(state, id).name, 'media.example.org');
+  assert.strictEqual(Sources.findSource(state, id).text, '');
   assert.strictEqual(Sources.findSource(state, fileId).text, text);
+  const kept = Sources.load(JSON.stringify({ version: 1, sources: [{ id: 'own:9', kind: 'playlist', name: 'old', url: 'https://media.example.org/list.m3u', text: text, enabled: true }], favorites: {}, nextId: 10 }), catalog);
+  assert.strictEqual(Sources.findSource(kept, 'own:9').text, '');
   const parsed = {};
   parsed[fileId] = M3u.parse(text, '');
   const ch = Sources.channels(state, catalog, parsed);

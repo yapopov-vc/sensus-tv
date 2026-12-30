@@ -245,7 +245,7 @@ static void fetch_replies(void)
       if (wt) { m = utf8((const char *)text, (int)n, wt); if (m < 0) { for (u32 i = 0; i < n; i++) wt[i] = text[i]; m = (int)n; } }
       os_free(text);
     }
-    reply(id, text ? 200 : status, wu, wt, m, e ? we : 0);
+    reply(id, !text && status >= 200 && status <= 299 ? 0 : (text && status >= 200 && status <= 299 ? 200 : status), wu, wt, m, e ? we : 0);
     if (wt) ihu_free(wt);
   }
 }
@@ -383,6 +383,7 @@ void tv_max_height(int height) { player_max_height(height); }
 void tv_variant(int w, int h, int bw) { player_variant(w, h, bw); }
 void tv_stop(void) { tile_fast(0); player_stop(); }
 void tv_pause(int paused) { tile_fast(!paused); player_pause(paused); }
+void tv_seek(int ms) { player_seek(ms); }
 
 void tv_video_place(int x, int y, int w, int h, int picture)
 {
@@ -425,6 +426,13 @@ static void player_tell(void)
     player_detail(d, sizeof d);
     int k = utf8(d, (int)strlen(d), w);
     if (k > 0) tile_set_text("playerDetail", w, k);
+    {
+      char t[48];
+      wchar_t tw[48];
+      fmt(t, sizeof t, "%u %u %d", player_time(), player_span(), player_can_seek());
+      k = utf8(t, (int)strlen(t), tw);
+      if (k > 0) tile_set_text("playerClock", tw, k);
+    }
   }
   if (player_frames()) tile_redraw();
 }

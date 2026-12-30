@@ -89,19 +89,9 @@ function fits(v, limits) {
     return v.bandwidth <= limits.maxBandwidth;
 }
 
-// The variant to play for a height choice: the best within the limits; if none fits (a channel
-// that only offers more), the smallest H.264 variant, so the channel still plays.
+// The variant to play for a height choice. Null when no H.264 variant fits: a larger one is not played.
 function choose(list, maxHeight) {
-    var best = pick(list, limitsFor(maxHeight));
-    if (best)
-        return best;
-    var least = null;
-    for (var i = 0; i < list.length; i++) {
-        var v = list[i];
-        if (v.h264 && (!least || (v.height && v.height < least.height) || (!least.height && v.bandwidth < least.bandwidth)))
-            least = v;
-    }
-    return least;
+    return pick(list, limitsFor(maxHeight));
 }
 
 // The best variant within the limits; null when none fits.

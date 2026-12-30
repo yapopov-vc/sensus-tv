@@ -27,6 +27,12 @@ Item {
     function setPaused(paused) {
         if (paused) player.pause(); else player.play();
     }
+    function seekMs(ms) {
+        if (player.seekable) player.seek(ms);
+    }
+    function positionMs() { return player.position; }
+    function durationMs() { return player.duration; }
+    function canSeek() { return player.seekable; }
 
     MediaPlayer {
         id: player

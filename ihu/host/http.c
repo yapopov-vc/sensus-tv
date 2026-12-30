@@ -395,5 +395,6 @@ u8 *http_all(http *h, const server *s, const char *method, const char *path, con
   }
   http_done(h);
   if (p && (code < 200 || code > 299)) { fmt(h->err, sizeof h->err, "The server returned an error (%d).", code); os_free(p); return 0; }
+  if (p && !*n) { fmt(h->err, sizeof h->err, "The server answered, and the body did not come."); os_free(p); return 0; }
   return p;
 }

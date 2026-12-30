@@ -267,7 +267,7 @@ def page():
     p.shot('restricted')
     p.set('carRestricted', 0)
     p.expect('a picture when the car allows it', p.get('pictureAllowed'), True)
-    p.set('tab', 3)                                    # the tabs come from a Repeater: findChild does not see them
+    p.set('tab', 4)                                    # the tabs come from a Repeater: findChild does not see them
     p.set('testRevealed', True)
     p.shot('settings')
     p.tap('diagnostics')

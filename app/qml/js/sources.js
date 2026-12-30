@@ -52,6 +52,9 @@ function load(storedText, catalog) {
                 if (!s.favorites) s.favorites = {};
                 if (!s.relay) s.relay = DEFAULT_RELAY;
                 if (!s.nextId) s.nextId = s.sources.length + 1;
+                for (var i = 0; i < s.sources.length; i++)
+                    if (s.sources[i].url)
+                        s.sources[i].text = "";
                 return s;
             }
         } catch (e) {
@@ -91,7 +94,7 @@ function addPlaylist(state, entry) {
         name: entry.name || (entry.url ? hostName(entry.url) : entry.fileName) || "Мой плейлист",
         url: entry.url || "",
         epgUrl: entry.epgUrl || "",
-        text: copied ? entry.text : "",
+        text: copied && !entry.url ? entry.text : "",
         epgText: entry.epgText && entry.epgText.length <= MAX_COPIED_BYTES ? entry.epgText : "",
         origin: entry.origin || "url",
         fileName: entry.fileName || "",

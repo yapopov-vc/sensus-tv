@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * mp4.c - a progressive MP4 with H.264 and AAC, read by byte ranges. No seek: the file plays from the start.
+ * mp4.c - a progressive MP4 with H.264 and AAC, read by byte ranges. Seek jumps to the key picture at or before the time.
  * Samples are handed out in time order. Video is turned into Annex B, sound into ADTS, which the live player already takes. */
 #include "unit.h"
 #include "http.h"
@@ -7,7 +7,7 @@
 
 #define R(p, i) ((u32)(p)[i] << 24 | (u32)(p)[i + 1] << 16 | (u32)(p)[i + 2] << 8 | (u32)(p)[i + 3])
 
-typedef struct { u32 at, n, ms; } sample;
+typedef struct { u32 at, n, ms; int key; } sample;
 typedef struct {
   sample *s;
   u32 n, scale, nal;
@@ -17,6 +17,15 @@ typedef struct {
 } track;
 
 static int stopped_now(const volatile int *stop) { return stop && *stop; }
+static volatile u32 seek_to;
+static volatile int seek_ask;
+static volatile u32 play_ms, play_span;
+static volatile int play_seekable;
+
+void mp4_seek(u32 ms) { seek_to = ms; seek_ask = 1; }
+u32 mp4_time(void) { return play_ms; }
+u32 mp4_span(void) { return play_span; }
+int mp4_can_seek(void) { return play_seekable; }
 
 /* The first range follows the redirect. Later ranges go straight to the address that answered. */
 static int have_where;
@@ -168,6 +177,18 @@ static int tables(const u8 *stbl, u32 n, track *t)
     }
     if (sample_at != samples) return 0;
   }
+  {
+    u32 sz = 0;
+    const u8 *stss = child(stbl, n, "stss", &sz);
+    for (i = 0; i < samples; i++) t->s[i].key = stss ? 0 : 1;
+    if (stss && sz >= 8) {
+      u32 keys = be32(stss + 4);
+      for (i = 0; i < keys && 8 + i * 4 + 4 <= sz; i++) {
+        u32 num = be32(stss + 8 + i * 4);
+        if (num >= 1 && num <= samples) t->s[num - 1].key = 1;
+      }
+    }
+  }
   return 1;
 }
 
@@ -258,7 +279,7 @@ int mp4_is_url(const char *url)
   return !str_find(dot, ".mp4") || !str_find(dot, ".m4v") || !str_find(dot, ".mov");
 }
 
-int mp4_play(http *h, const char *url, const server *s, const char *path, const volatile int *stop,
+int mp4_play(http *h, const char *url, const server *s, const char *path, const volatile int *stop, const volatile int *pause,
              void (*video)(void *, const u8 *, u32, u32), void (*audio)(void *, const u8 *, u32, u32), void *ctx)
 {
   u32 at = 0, end = 0, size, body;
@@ -301,7 +322,22 @@ int mp4_play(http *h, const char *url, const server *s, const char *path, const 
   os_free(moov);
   if (!vt.n) { drop(&vt); drop(&atk); return 0; }
   LOG("[player] mp4: %u pictures, %u sound frames, %d Hz", vt.n, atk.n, atk.hz);
+  play_span = vt.s[vt.n - 1].ms;
+  play_seekable = 1;
+  play_ms = 0;
+  seek_ask = 0;
   while ((vi < vt.n || ai < atk.n) && !stopped_now(stop)) {
+    while (pause && *pause && !stopped_now(stop) && !seek_ask) Sleep(40);
+    if (seek_ask) {
+      u32 want = seek_to, i, key = 0;
+      seek_ask = 0;
+      for (i = 0; i < vt.n; i++) if (vt.s[i].ms <= want && vt.s[i].key) key = i;
+      vi = key;
+      ai = 0;
+      while (ai < atk.n && atk.s[ai].ms < vt.s[vi].ms) ai++;
+      play_ms = vt.s[vi].ms;
+      LOG("[player] mp4 seek to %u ms", play_ms);
+    }
     int take_video = vi < vt.n && (ai >= atk.n || vt.s[vi].ms <= atk.s[ai].ms);
     sample *sm = take_video ? &vt.s[vi] : &atk.s[ai];
     u8 *raw;
@@ -324,6 +360,7 @@ int mp4_play(http *h, const char *url, const server *s, const char *path, const 
         in += len;
       }
       video(ctx, out, used, sm->ms);
+      play_ms = sm->ms;
       os_free(out);
       vi++;
     } else {
@@ -351,5 +388,6 @@ int mp4_play(http *h, const char *url, const server *s, const char *path, const 
   os_free(ahead);
   ahead = 0;
   ahead_n = 0;
+  play_seekable = 0;
   return vi > 0;
 }

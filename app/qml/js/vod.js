@@ -24,11 +24,12 @@ function episode(name) {
     m = /(?:^|[\s._-])(\d{1,2})x(\d{1,3})(?:$|[\s._-])/i.exec(s);
     if (m)
         return { season: parseInt(m[1], 10), episode: parseInt(m[2], 10), title: trimName(s.replace(m[0], " ")) };
-    m = /сезон\s*(\d{1,2})/i.exec(s);
+    m = /(?:сезон|season)\s*(\d{1,2})/i.exec(s);
     var season = m ? parseInt(m[1], 10) : 0;
+    var namedSeason = !!m;
     m = /(?:серия|episode)\s*(\d{1,3})/i.exec(s);
-    if (m)
-        return { season: season, episode: parseInt(m[1], 10), title: trimName(s.replace(/сезон\s*\d{1,2}/ig, " ").replace(/(?:серия|episode)\s*\d{1,3}/ig, " ")) };
+    if (m || namedSeason)
+        return { season: season, episode: m ? parseInt(m[1], 10) : 0, title: trimName(s.replace(/(?:сезон|season)\s*\d{1,2}/ig, " ").replace(/(?:серия|episode)\s*\d{1,3}/ig, " ")) };
     return null;
 }
 
@@ -99,4 +100,39 @@ function library(films) {
         rows.push(row);
     }
     return rows.concat(out);
+}
+
+function only(rows, kind) {
+    var out = [];
+    for (var i = 0; i < rows.length; i++)
+        if (rows[i].kind === kind)
+            out.push(rows[i]);
+    return out;
+}
+
+function nextEpisode(films, key) {
+    var current = null, i;
+    for (i = 0; i < films.length; i++)
+        if (films[i].key === key)
+            current = films[i];
+    if (!current)
+        return null;
+    var ep = episode(current.name);
+    if (!ep)
+        return null;
+    var title = ep.title || current.group || current.name;
+    var best = null;
+    for (i = 0; i < films.length; i++) {
+        var other = episode(films[i].name);
+        if (!other)
+            continue;
+        var otherTitle = other.title || films[i].group || films[i].name;
+        if (otherTitle !== title)
+            continue;
+        if (other.season < ep.season || (other.season === ep.season && other.episode <= ep.episode))
+            continue;
+        if (!best || other.season < best.season || (other.season === best.season && other.episode < best.episode))
+            best = { film: films[i], season: other.season, episode: other.episode };
+    }
+    return best ? best.film : null;
 }

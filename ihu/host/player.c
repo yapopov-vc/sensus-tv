@@ -95,17 +95,17 @@ static int attr_int(const char *l, const char *key)
   return at < 0 ? 0 : str_int(l + at + (int)strlen(key), 0);
 }
 
-/* the variant for the settings: H.264, at most max_height and the matching width and bitrate; else the smallest H.264 one.
- * The page usually chooses first and passes the media playlist. This is for a master playlist that still reaches the host. */
+/* the variant for the settings: H.264, at most max_height and the matching width and bitrate.
+ * A larger variant is not played when none fits. The page usually chooses first and passes the media playlist. */
 static int choose(const char *text, const char *base, char *out, int cap)
 {
   char line[URL_MOST];
-  int best_h = -1, best_bw = 0, best_w = 0, least_h = 1 << 30, least_bw = 0, least_w = 0, have = 0;
+  int best_h = -1, best_bw = 0, best_w = 0, have = 0;
   int h = 0, w = 0, bw = 0, h264 = 0, next = 0;
   int limit_h = max_height > 0 ? max_height : DEFAULT_HEIGHT;
   int limit_w = (limit_h * 16 + 8) / 9;
   int limit_bw = limit_h > 720 ? 12000000 : 4000000;
-  char best[URL_MOST] = "", least[URL_MOST] = "";
+  char best[URL_MOST] = "";
   for (const char *p = text; (p = next_line(p, line, sizeof line)) != 0; ) {
     if (!str_find(line, "#EXT-X-STREAM-INF:")) {
       int r = str_find(line, "RESOLUTION="), c = str_find(line, "CODECS=");
@@ -128,15 +128,12 @@ static int choose(const char *text, const char *base, char *out, int cap)
     if (h <= limit_h && (!w || w <= limit_w) && bw <= limit_bw && (h > best_h || (h == best_h && bw > best_bw))) {
       best_h = h; best_bw = bw; best_w = w; str_copy(best, sizeof best, line);
     }
-    if (h < least_h || (h == least_h && (!least_bw || bw < least_bw))) {
-      least_h = h; least_bw = bw; least_w = w; str_copy(least, sizeof least, line);
-    }
   }
-  if (!have) return 0;
-  resolve(base, best[0] ? best : least, out, cap);
-  chosen_w = best[0] ? best_w : least_w;
-  chosen_h = best[0] ? best_h : least_h;
-  chosen_bw = best[0] ? best_bw : least_bw;
+  if (!have || !best[0]) return 0;
+  resolve(base, best, out, cap);
+  chosen_w = best_w;
+  chosen_h = best_h;
+  chosen_bw = best_bw;
   LOG("[player] variant %dx%d, %d bit/s, limit %dp", chosen_w, chosen_h, chosen_bw, limit_h);
   return 1;
 }
@@ -173,10 +170,14 @@ static void read_media(char *text, media_list *m)      /* the segments' addresse
 static char *fetch(http *h, const char *url, u32 *n, int *status)
 {
   where w;
+  char *t = 0;
   set_step("плейлист");
   if (!split(url, &w)) { set_trouble("адрес потока не читается"); return 0; }
-  char *t = (char *)http_all(h, &w.s, "GET", w.path, "", 0, PLAYLIST_MOST, n, status);
-  last_http = status ? *status : 0;
+  for (int try = 0; try < 3 && !t; try++) {
+    t = (char *)http_all(h, &w.s, "GET", w.path, "", 0, PLAYLIST_MOST, n, status);
+    last_http = status ? *status : 0;
+    if (!t && status && *status == 200) LOG("[player] the playlist answered 200 and the body did not come");
+  }
   if (!t) set_trouble(http_error(h));
   else playlist_ok = 1;
   return t;
@@ -193,10 +194,23 @@ static void got_video(void *ctx, const u8 *p, u32 n, u32 ms)
 {
   (void)ctx;
   if (!any_video) { any_video = 1; first_ms = ms; first_tick = GetTickCount(); }
+  if (video_on && audio_ms && (ms + 800 < audio_ms || ms > audio_ms + 2500)) {
+    video_restart();
+    sound_flush();
+    audio_ms = ms;
+    audio_part = 0;
+    seek_key = 0;
+  }
   if (!picture_on) { if (video_on) { video_stop(); video_on = 0; LOG("[player] the picture is not shown: the decoder is let go"); } return; }
   if (!video_on) {
     int w = 0, h = 0;
     if (!h264_size(p, n, &w, &h)) return;              /* until a picture with its sizes, which can be begun at */
+    if (max_height > 0 && h > max_height) {
+      set_trouble("поток выше выбранной высоты");
+      player_state = PLAYER_ERROR;
+      stop_now = 1;
+      return;
+    }
     video_start(w, h);
     decoder_w = w; decoder_h = h;
     video_on = 1;
@@ -326,7 +340,7 @@ static void session(int seq, const char *url)
     set_step("фильм");
     if (!split(url, &w)) { set_trouble("адрес фильма не читается"); player_state = PLAYER_ERROR; return; }
     demux.audio_aac = 1;                               /* the MP4 reader hands AAC, not a transport stream */
-    if (!mp4_play(h, url, &w.s, w.path, &stop_now, got_video, got_audio, 0)) {
+    if (!mp4_play(h, url, &w.s, w.path, &stop_now, &paused, got_video, got_audio, 0)) {
       if (!stopped(seq)) { set_trouble("этот файл MP4 сейчас не открывается"); player_state = PLAYER_ERROR; }
     } else if (!stopped(seq)) {
       LOG("[player] the film has ended");
@@ -338,11 +352,13 @@ static void session(int seq, const char *url)
   char *text = fetch(h, url, &n, &status);
   if (!text) { player_state = PLAYER_ERROR; LOG("[player] the playlist does not come: %d", status); return; }
   if (str_find(text, "#EXT-X-STREAM-INF") >= 0) {
-    if (!choose(text, url, media_url, sizeof media_url)) { os_free(text); set_trouble("в потоке нет H.264"); player_state = PLAYER_ERROR; return; }
+    if (!choose(text, url, media_url, sizeof media_url)) { os_free(text); set_trouble("нет потока в пределах выбранной высоты"); player_state = PLAYER_ERROR; return; }
     os_free(text);
     text = 0;
   } else str_copy(media_url, sizeof media_url, url);
   while (!stopped(seq)) {
+    while (paused && !stopped(seq)) { player_state = PLAYER_PAUSED; Sleep(40); }
+    if (player_state == PLAYER_PAUSED && !paused) player_state = PLAYER_PLAYING;
     if (!text) text = fetch(h, media_url, &n, &status);
     if (!text) {
       if (++failures >= 3) player_state = PLAYER_ERROR;
@@ -422,15 +438,24 @@ void player_play(const char *url)
   if (!sound_ready) { sound_ready = 1; sound_start(); }     /* the car's sound is asked about only once something plays */
   if (video_state == VIDEO_HELD && play_count++ > 0) video_dare();     /* the first, at the app's start, leaves a held decoder alone */
   if (!play_count) play_count = 1;
+  video_stop();                                          /* the old decoder is closed before the next stream starts */
   want(url);
 }
 void player_stop(void) { want(""); }
 void player_pause(int paused_now)
 {
-  static char kept[URL_MOST];
-  if (paused_now) { lock_in(&lk); str_copy(kept, sizeof kept, want_url); lock_out(&lk); want(""); paused = 1; }
-  else if (kept[0]) want(kept);
+  paused = paused_now;
+  if (paused_now) { player_state = PLAYER_PAUSED; sound_play(0); }
+  else if (want_url[0]) { player_state = PLAYER_PLAYING; sound_play(1); }
 }
+void player_seek(int ms)
+{
+  if (ms < 0) ms = 0;
+  if (mp4_can_seek()) mp4_seek((u32)ms);
+}
+u32 player_time(void) { return mp4_can_seek() ? mp4_time() : player_clock(); }
+u32 player_span(void) { return mp4_can_seek() ? mp4_span() : 0; }
+int player_can_seek(void) { return mp4_can_seek(); }
 void player_picture(int on) { picture_on = on; }
 void player_max_height(int height) { if (height > 0) max_height = height; }
 void player_variant(int w, int h, int bw) { chosen_w = w; chosen_h = h; chosen_bw = bw; }

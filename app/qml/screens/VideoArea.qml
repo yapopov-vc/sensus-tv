@@ -26,6 +26,8 @@ Rectangle {
     signal wantsPlay(string url)
     signal wantsStop()
     signal wantsPause(bool paused)
+    signal wantsSeek(int ms)
+    property string hostClock: ""               // "time span seekable" from the unit
     signal placed(int x, int y, int w, int h, bool picture)
 
     color: "#000000"
@@ -49,6 +51,40 @@ Rectangle {
             backend.setPaused(paused);
         else
             wantsPause(paused);
+    }
+    function clockParts() {
+        var p = (hostClock || "").split(" ");
+        return { time: parseInt(p[0] || "0", 10), span: parseInt(p[1] || "0", 10), seek: p[2] === "1" };
+    }
+    function canSeek() {
+        if (backend && backend.canSeek)
+            return backend.canSeek();
+        return clockParts().seek;
+    }
+    function positionMs() {
+        if (backend && backend.positionMs)
+            return backend.positionMs();
+        return clockParts().time;
+    }
+    function durationMs() {
+        if (backend && backend.durationMs)
+            return backend.durationMs();
+        return clockParts().span;
+    }
+    function seekMs(ms) {
+        if (!canSeek())
+            return;
+        if (backend && backend.seekMs)
+            backend.seekMs(ms);
+        else
+            wantsSeek(ms);
+    }
+    function seekBy(delta) {
+        var span = durationMs();
+        var next = positionMs() + delta;
+        if (next < 0) next = 0;
+        if (span > 0 && next > span) next = span;
+        seekMs(next);
     }
     function report() {
         var p = mapToItem(null, 0, 0);
