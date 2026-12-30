@@ -219,6 +219,15 @@ static void got_video(void *ctx, const u8 *p, u32 n, u32 ms)
     video_on = 1;
     seek_key = 0;
     set_step("декодер");
+  } else {
+    int w = 0, h = 0;
+    if (h264_size(p, n, &w, &h) && (w != decoder_w || h != decoder_h)) {
+      LOG("[player] the stream is %dx%d, the decoder was %dx%d", w, h, decoder_w, decoder_h);
+      video_stop();
+      video_start(w, h);
+      decoder_w = w; decoder_h = h;
+      seek_key = 0;
+    }
   }
   /* the sound is not waited on. A full queue does not drop one picture from the chain: skip to the next key and start again */
   {
@@ -309,15 +318,20 @@ static int read_segment(http *h, const char *url, int seq)
   if (status != 200) { http_close(h); if (status > 0) { char t[64]; fmt(t, sizeof t, "сервер ответил %d", status); set_trouble(t); } else set_trouble(http_error(h)); return 0; }
   segments_begun++;
   set_step("сегмент");
-  for (;;) {
-    int r;
-    mark = GetTickCount();
-    r = http_read(h, read_buf, READ, 15000);
-    net_ms += GetTickCount() - mark;
-    if (r == 0) break;
-    if (r < 0 || stopped(seq)) { http_close(h); return 0; }
-    bytes_read += (u32)r;
-    ts_push(&demux, read_buf, (u32)r);
+  {
+    int waits = 0;
+    for (;;) {
+      int r;
+      mark = GetTickCount();
+      r = http_read(h, read_buf, READ, 15000);
+      net_ms += GetTickCount() - mark;
+      if (r == 0) break;
+      if (r == -2 && !stopped(seq) && ++waits < 4) continue;
+      if (r < 0 || stopped(seq)) { http_close(h); return 0; }
+      waits = 0;
+      bytes_read += (u32)r;
+      ts_push(&demux, read_buf, (u32)r);
+    }
   }
   ts_end(&demux);
   http_done(h);
@@ -347,7 +361,7 @@ static void session(int seq, const char *url)
     if (!split(url, &w)) { set_trouble("адрес фильма не читается"); player_state = PLAYER_ERROR; film_session = 0; return; }
     demux.audio_aac = 1;                               /* the MP4 reader hands AAC, not a transport stream */
     if (!mp4_play(h, url, &w.s, w.path, &stop_now, &paused, got_video, got_audio, 0)) {
-      if (!stopped(seq)) {
+      if (seq == want_seq && player_state != PLAYER_ERROR) {
         const char *why = mp4_why();
         set_trouble(why && why[0] ? why : "этот файл сейчас не играет");
         LOG("[player] mp4 open failed: %s", trouble);
@@ -477,6 +491,17 @@ void player_watch(void)
     set_trouble("переход не удался");
   else if (str_eq(player_trouble(), "переход не удался"))
     set_trouble("");
+  if (mp4_opening()) {
+    static u32 seen_bytes;
+    u32 got = mp4_read_bytes();
+    if (got != seen_bytes) { seen_bytes = got; film_mark = GetTickCount(); }
+    if (GetTickCount() - film_mark < 45000) return;
+    LOG("[player] the film index stopped arriving");
+    set_trouble("этот файл сейчас не играет");
+    player_state = PLAYER_ERROR;
+    stop_now = 1;
+    return;
+  }
   video_picture_stats(&out, &copied, &plain);
   if (out || audio_frames) {
     film_mark = GetTickCount();

@@ -10,3 +10,5 @@ u32 mp4_span(void);
 int mp4_can_seek(void);
 int mp4_seek_failed(void);
 const char *mp4_why(void);
+int mp4_opening(void);                                 /* the index is still being read */
+u32 mp4_read_bytes(void);                              /* bytes that have arrived for this open */

@@ -22,9 +22,20 @@ Rectangle {
     height: bar.testBadge && bar.programme === "Переход не удался" ? 120 : 96
     color: Theme.bgRaised
 
+    SensusButton {
+        id: expandBtn
+        objectName: "expand"
+        visible: bar.compact
+        x: Theme.gap
+        anchors.verticalCenter: parent.verticalCenter
+        width: 110
+        label: "Экран"
+        pixels: Theme.sizeSmall
+        onTapped: bar.expand()
+    }
     Text {
         id: num
-        x: Theme.pad
+        x: bar.compact ? expandBtn.x + expandBtn.width + Theme.gap : Theme.pad
         anchors.verticalCenter: parent.verticalCenter
         width: bar.film ? 0 : 56
         visible: !bar.film
@@ -35,6 +46,7 @@ Rectangle {
     }
     Column {
         anchors.left: num.right
+        anchors.leftMargin: bar.film ? (bar.compact ? expandBtn.x + expandBtn.width + Theme.gap : Theme.pad) : 0
         anchors.right: controls.left
         anchors.rightMargin: Theme.gap
         anchors.verticalCenter: parent.verticalCenter
@@ -78,7 +90,6 @@ Rectangle {
         SensusButton { objectName: "prev"; visible: !bar.film; width: 88; label: "Пред."; pixels: Theme.sizeTiny; onTapped: bar.previous() }
         SensusButton { objectName: "playPause"; width: bar.paused ? 168 : 96; label: bar.paused ? "Продолжить" : "Пауза"; pixels: Theme.sizeTiny; onTapped: bar.playPause() }
         SensusButton { objectName: "next"; visible: !bar.film; width: 88; label: "След."; pixels: Theme.sizeTiny; onTapped: bar.next() }
-        SensusButton { objectName: "expand"; visible: bar.compact; width: 110; label: "Экран"; pixels: Theme.sizeSmall; onTapped: bar.expand() }
     }
     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.line }
 }

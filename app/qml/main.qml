@@ -777,7 +777,7 @@ Item {
         // video only: programme above and below, tap to return
         Text {
             visible: root.videoOnly && root.full
-            x: Theme.pad; y: Theme.pad
+            x: Theme.pad; y: Theme.shade + Theme.pad
             width: parent.width - 2 * Theme.pad
             text: root.current ? (root.filmWatch ? root.current.name : (root.currentIndex + 1) + "  " + root.current.name) : ""
             wrapMode: Text.WordWrap
@@ -796,7 +796,7 @@ Item {
             id: nowBar
             objectName: "nowBar"
             visible: (!root.videoOnly || !root.full) && (root.watching || !root.full)
-            y: root.full ? video.height : parent.height - height
+            y: root.full ? video.y + video.height : parent.height - height
             width: parent.width
             number: root.currentIndex >= 0 ? String(root.currentIndex + 1) : ""
             channelName: root.current ? root.current.name : ""
@@ -935,7 +935,7 @@ Item {
         Rectangle {
             id: browseHead
             visible: root.full && !root.watching && !root.videoOnly && root.tab === 0
-            y: 0
+            y: Theme.shade
             width: parent.width
             height: 96
             color: Theme.bg
@@ -983,7 +983,7 @@ Item {
             id: tabs
             objectName: "tabs"
             visible: root.full && !root.videoOnly
-            y: root.watching ? (filmControls.visible ? filmControls.y + filmControls.height : (channelBack.visible ? channelBack.y + channelBack.height + 8 : nowBar.y + nowBar.height)) : (browseHead.visible ? browseHead.height : 0)
+            y: root.watching ? (filmControls.visible ? filmControls.y + filmControls.height : (channelBack.visible ? channelBack.y + channelBack.height + 8 : nowBar.y + nowBar.height)) : (browseHead.visible ? browseHead.y + browseHead.height : Theme.shade)
             width: parent.width
             labels: ["Каналы", "Фильмы", "Сериалы", "Источники", "Настройки"]
             current: root.tab
@@ -1057,7 +1057,9 @@ Item {
 
         AddSourcePage {
             objectName: "addPage"
-            anchors.fill: parent
+            y: Theme.shade
+            width: parent.width
+            height: parent.height - Theme.shade
             visible: root.page === "add"
             packs: root.page === "add" && root.revision >= 0 ? root.availablePacks() : []
             onBack: root.pageBack()
@@ -1069,7 +1071,9 @@ Item {
         UrlPage {
             id: urlPage
             objectName: "urlPage"
-            anchors.fill: parent
+            y: Theme.shade
+            width: parent.width
+            height: parent.height - Theme.shade
             visible: root.page === "url"
             typingAllowed: Motion.typingAllowed(root.carRestricted)
             candidate: root.page === "url" ? root.candidate : null
@@ -1079,7 +1083,9 @@ Item {
         }
         UsbPage {
             objectName: "usbPage"
-            anchors.fill: parent
+            y: Theme.shade
+            width: parent.width
+            height: parent.height - Theme.shade
             visible: root.page === "usb"
             usb: root.usbInfo
             candidate: root.page === "usb" ? root.candidate : null
@@ -1098,7 +1104,9 @@ Item {
         }
         QrPage {
             objectName: "qrPage"
-            anchors.fill: parent
+            y: Theme.shade
+            width: parent.width
+            height: parent.height - Theme.shade
             visible: root.page === "phone"
             relay: root.relayInfo
             candidate: root.page === "phone" ? root.candidate : null
@@ -1133,7 +1141,9 @@ Item {
 
         DiagnosticsPage {
             objectName: "diagnosticsPage"
-            anchors.fill: parent
+            y: Theme.shade
+            width: parent.width
+            height: parent.height - Theme.shade
             visible: root.page === "diagnostics"
             restricted: root.carRestricted
             speedLevel: root.carSpeedLevel

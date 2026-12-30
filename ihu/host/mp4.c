@@ -22,6 +22,8 @@ static volatile int seek_ask;
 static volatile u32 play_ms, play_span;
 static volatile int play_seekable;
 static volatile int seek_failed;
+static volatile int opening;
+static volatile u32 read_bytes;
 static char play_why[96];
 
 void mp4_seek(u32 ms) { seek_to = ms; seek_ask = 1; seek_failed = 0; }
@@ -30,6 +32,8 @@ u32 mp4_span(void) { return play_span; }
 int mp4_can_seek(void) { return play_seekable; }
 int mp4_seek_failed(void) { return seek_failed; }
 const char *mp4_why(void) { return play_why; }
+int mp4_opening(void) { return opening; }
+u32 mp4_read_bytes(void) { return read_bytes; }
 static void why(const char *t) { str_copy(play_why, sizeof play_why, t); }
 
 /* The first range follows the redirect. Later ranges go straight to the address that answered. */
@@ -39,20 +43,22 @@ static char where_path[1024];
 static u8 *ahead;
 static u32 ahead_at, ahead_n;
 
-static int range(http *h, const server *s, const char *path, u32 at, u8 *out, u32 n, const volatile int *stop)
+static int range_once(http *h, const server *s, const char *path, u32 at, u8 *out, u32 n, const volatile int *stop)
 {
   char hdr[80], here[1024];
   server now = *s;
   u32 got = 0;
   int code;
-  (void)stop;
   if (have_where) { now = where_s; str_copy(here, sizeof here, where_path); }
   else str_copy(here, sizeof here, path);
   fmt(hdr, sizeof hdr, "Range: bytes=%u-%u\r\n", at, at + n - 1);
   code = http_follow(h, &now, here, sizeof here, hdr);
-  if (code < 0 && !have_where) {
-    /* the name can fail once while the unit changes the host it lets through */
+  if (code < 0) {
+    /* the name can fail while the unit changes the host it lets through */
     http_close(h);
+    have_where = 0;
+    now = *s;
+    str_copy(here, sizeof here, path);
     code = http_follow(h, &now, here, sizeof here, hdr);
   }
   if (code == 200 || code == 206) { where_s = now; str_copy(where_path, sizeof where_path, here); have_where = 1; }
@@ -68,16 +74,28 @@ static int range(http *h, const server *s, const char *path, u32 at, u8 *out, u3
     while (got < n && !stopped_now(stop)) {
       int r = http_read(h, out + got, n - got, 15000);
       if (r == -2) {
-        if (++waits >= 3) { LOG("[player] mp4 read timed out at %u, %u of %u bytes", at, got, n); why("файл не дочитался"); http_close(h); return 0; }
+        if (++waits >= 4) { LOG("[player] mp4 read timed out at %u, %u of %u bytes", at, got, n); why("файл не дочитался"); http_close(h); return 0; }
         continue;
       }
       waits = 0;
-      if (r <= 0) { LOG("[player] mp4 read stopped at %u, %u of %u bytes", at, got, n); why("файл оборвался"); http_close(h); return 0; }
+      if (r <= 0) { LOG("[player] mp4 read stopped at %u, %u of %u bytes", at + got, got, n); why("файл оборвался"); http_close(h); return 0; }
       got += (u32)r;
+      read_bytes += (u32)r;
     }
   }
   http_done(h);
   return got == n && !stopped_now(stop);
+}
+
+static int range(http *h, const server *s, const char *path, u32 at, u8 *out, u32 n, const volatile int *stop)
+{
+  int tries;
+  for (tries = 0; tries < 3 && !stopped_now(stop); tries++) {
+    if (range_once(h, s, path, at, out, n, stop)) return 1;
+    http_close(h);
+    have_where = 0;
+  }
+  return 0;
 }
 
 static u32 be32(const u8 *p) { return R(p, 0); }
@@ -101,10 +119,18 @@ static int box(http *h, const server *s, const char *path, u32 at, u32 end, char
 static u8 *slurp(http *h, const server *s, const char *path, u32 at, u32 n, const volatile int *stop)
 {
   u8 *p;
-  if (!n || n > 8u * 1024 * 1024) return 0;
+  u32 got = 0;
+  if (!n || n > 8u * 1024 * 1024) { LOG("[player] mp4: index of %u bytes is too large", n); why("индекс файла слишком большой"); return 0; }
   p = os_alloc(n);
   if (!p) { LOG("[player] mp4: no memory for %u bytes", n); why("не хватило памяти"); return 0; }
-  if (!range(h, s, path, at, p, n, stop)) { os_free(p); return 0; }
+  /* A film index can be several megabytes. Read it in pieces so a dropped range can be asked again. */
+  while (got < n && !stopped_now(stop)) {
+    u32 chunk = n - got;
+    if (chunk > 256u * 1024) chunk = 256u * 1024;
+    if (!range(h, s, path, at + got, p + got, chunk, stop)) { os_free(p); return 0; }
+    got += chunk;
+  }
+  if (got != n) { os_free(p); return 0; }
   return p;
 }
 
@@ -317,11 +343,13 @@ int mp4_play(http *h, const char *url, const server *s, const char *path, const 
   (void)url;
   play_why[0] = 0;
   seek_failed = 0;
+  opening = 1;
+  read_bytes = 0;
   have_where = 0;
   os_free(ahead);
   ahead = 0;
   ahead_n = 0;
-  if (!range(h, s, path, 0, probe, 16, stop)) { LOG("[player] mp4 stopped: the start of the file did not come"); if (!play_why[0]) why("файл не открылся"); return 0; }
+  if (!range(h, s, path, 0, probe, 16, stop)) { opening = 0; LOG("[player] mp4 stopped: the start of the file did not come"); if (!play_why[0]) why("файл не открылся"); return 0; }
   /* the file size is not known yet: walk boxes until moov, using a large end until a short read fails */
   end = 0xffffffffu;
   while (at + 8 < end && !stopped_now(stop)) {
@@ -336,19 +364,20 @@ int mp4_play(http *h, const char *url, const server *s, const char *path, const 
     if (size < 8) break;
     at += size;
   }
-  if (!moov) { LOG("[player] mp4 stopped: the index was not read"); if (!play_why[0]) why("индекс файла не найден"); return 0; }
+  if (!moov) { opening = 0; LOG("[player] mp4 stopped: the index was not read"); if (!play_why[0]) why("индекс файла не найден"); return 0; }
   {
     u32 n = moov_n, p = 0;
     while (p + 8 <= n) {
       u32 sz = be32(moov + p);
       if (sz < 8 || p + sz > n) break;
-      if (!memcmp(moov + p + 4, "trak", 4) && !read_trak(moov + p + 8, sz - 8, &vt, &atk)) { LOG("[player] mp4 stopped: a track did not parse"); why("дорожка файла не читается"); os_free(moov); drop(&vt); drop(&atk); return 0; }
+      if (!memcmp(moov + p + 4, "trak", 4) && !read_trak(moov + p + 8, sz - 8, &vt, &atk)) { opening = 0; LOG("[player] mp4 stopped: a track did not parse"); why("дорожка файла не читается"); os_free(moov); drop(&vt); drop(&atk); return 0; }
       p += sz;
     }
   }
   os_free(moov);
-  if (!vt.n) { LOG("[player] mp4 stopped: no pictures in the index"); why("в файле нет картинки"); drop(&vt); drop(&atk); return 0; }
+  if (!vt.n) { opening = 0; LOG("[player] mp4 stopped: no pictures in the index"); why("в файле нет картинки"); drop(&vt); drop(&atk); return 0; }
   LOG("[player] mp4: %u pictures, %u sound frames, %d Hz", vt.n, atk.n, atk.hz);
+  opening = 0;
   play_span = vt.s[vt.n - 1].ms;
   play_seekable = 1;
   play_ms = 0;
@@ -373,7 +402,7 @@ int mp4_play(http *h, const char *url, const server *s, const char *path, const 
     u8 *raw;
     if (!sm->n || sm->n > 1024u * 1024) { LOG("[player] mp4 stopped: a sample of %u bytes", sm->n); why("кусок файла не читается"); break; }
     raw = sample_bytes(h, s, path, sm->at, sm->n, stop);
-    if (!raw && jumped && !stopped_now(stop)) {
+    if (!raw && !stopped_now(stop)) {
       have_where = 0;
       http_close(h);
       raw = sample_bytes(h, s, path, sm->at, sm->n, stop);
@@ -385,7 +414,18 @@ int mp4_play(http *h, const char *url, const server *s, const char *path, const 
       why("переход не удался");
       continue;
     }
-    if (!raw) { LOG("[player] mp4 stopped: sample at %u did not come, picture %u", sm->at, vi); if (!play_why[0]) why("файл прервался"); break; }
+    if (!raw) {
+      LOG("[player] mp4 stopped: sample at %u did not come, picture %u", sm->at, vi);
+      if (!play_why[0]) why("файл прервался");
+      drop(&vt);
+      drop(&atk);
+      os_free(ahead);
+      ahead = 0;
+      ahead_n = 0;
+      play_seekable = 0;
+      opening = 0;
+      return 0;
+    }
     seek_failed = 0;
     if (take_video) {
       u32 need = vt.head_n + sm->n * 2 + 16, used = 0, in = 0;
@@ -432,6 +472,7 @@ int mp4_play(http *h, const char *url, const server *s, const char *path, const 
   ahead = 0;
   ahead_n = 0;
   play_seekable = 0;
+  opening = 0;
   if (!stopped_now(stop) && vi < vt.n) LOG("[player] mp4 stopped at picture %u of %u, %u ms", vi, vt.n, play_ms);
-  return vi > 0;
+  return vi > 0 && (stopped_now(stop) || vi >= vt.n);
 }

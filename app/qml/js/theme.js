@@ -31,5 +31,6 @@ var sizeTiny = 19;
 var touch = 72;         // minimum height of a touch target
 var row = 96;           // list row
 var pad = 24;           // outer padding inside the safe area
+var shade = 56;         // the Sensus shade swipe and focus take the top of the screen
 var gap = 12;
 var radius = 6;
