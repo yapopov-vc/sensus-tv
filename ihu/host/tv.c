@@ -520,6 +520,7 @@ void on_beat(void)
   permit_beat();
   fetch_replies();
   relay_tell();
+  player_watch();
   player_tell();
 }
 

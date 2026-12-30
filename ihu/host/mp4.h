@@ -8,3 +8,5 @@ void mp4_seek(u32 ms);
 u32 mp4_time(void);
 u32 mp4_span(void);
 int mp4_can_seek(void);
+int mp4_seek_failed(void);
+const char *mp4_why(void);

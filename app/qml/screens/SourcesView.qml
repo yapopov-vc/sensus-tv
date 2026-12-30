@@ -87,11 +87,11 @@ Item {
                 anchors.right: parent.right
                 anchors.rightMargin: Theme.pad
                 anchors.verticalCenter: parent.verticalCenter
-                width: model.kind === "pack" ? 190 : 88
+                width: model.kind === "pack" ? 190 : 120
                 visible: model.kind === "pack" || model.removable
                 primary: model.kind === "pack"
-                label: model.kind === "pack" ? "Добавить" : ""
-                glyph: model.kind === "pack" ? "" : "\u2715"
+                label: model.kind === "pack" ? "Добавить" : "Убрать"
+                glyph: ""
                 pixels: model.kind === "pack" ? Theme.sizeSmall : 24
                 onTapped: model.kind === "pack" ? view.packTapped(model.packId) : view.removeTapped(model.sid)
             }
@@ -100,7 +100,7 @@ Item {
                 anchors.rightMargin: Theme.pad
                 anchors.verticalCenter: parent.verticalCenter
                 visible: model.kind === "source" && !model.removable
-                text: "\u2713 включён"
+                text: "включён"
                 color: Theme.good
                 font.family: Theme.font
                 font.pixelSize: Theme.sizeSmall

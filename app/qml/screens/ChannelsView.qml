@@ -13,6 +13,7 @@ Item {
     signal picked(int index)
     signal favoriteToggled(int index)
     signal guideWanted()
+    signal addPlaylist()
 
     function groupList() {
         var seen = {}, out = ["", "\u2605"];
@@ -66,8 +67,8 @@ Item {
         clip: true
         model: view.groupList()
         delegate: Rectangle {
-            height: 48
-            y: 8
+            height: 64
+            y: 0
             width: Math.max(80, chipText.width + 36)
             radius: 24
             color: modelData === view.filter ? Theme.accent : (chipArea.pressed ? Theme.bgPressed : Theme.surface)
@@ -96,7 +97,7 @@ Item {
             property var ch: view.channels[modelData]
             property bool current: ch.key === view.currentKey
             width: list.width
-            height: 88
+            height: 96
             color: rowArea.pressed ? Theme.bgPressed : current ? "#14263a" : "transparent"
             Rectangle { visible: parent.current; width: 6; height: parent.height; color: Theme.accent }
             Text {
@@ -139,7 +140,7 @@ Item {
                 color: starArea.pressed ? Theme.bgPressed : "transparent"
                 Text {
                     anchors.centerIn: parent
-                    text: ch.favorite ? "*" : "+"
+                    text: "Избр."
                     color: ch.favorite ? Theme.warn : Theme.textFaint
                     font.pixelSize: 34
                 }
@@ -147,16 +148,28 @@ Item {
             }
             Rectangle { anchors.bottom: parent.bottom; x: Theme.pad; width: parent.width - 2 * Theme.pad; height: 1; color: Theme.line }
         }
-        Text {
+        Column {
             anchors.centerIn: parent
             width: parent.width - 2 * Theme.pad
             visible: list.count === 0
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            text: view.filter === "\u2605" ? "Нет избранных каналов. Нажмите + у канала." : "Нет каналов. Добавьте источник на вкладке «Источники»."
-            color: Theme.textDim
-            font.family: Theme.font
-            font.pixelSize: Theme.sizeSmall
+            spacing: 16
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: view.filter === "\u2605" ? "В избранном пусто. Нажмите «Избр.» у строки." : "Каналов нет."
+                color: Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.sizeSmall
+            }
+            SensusButton {
+                visible: view.filter !== "\u2605"
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 280
+                primary: true
+                label: "Добавить плейлист"
+                onTapped: view.addPlaylist()
+            }
         }
     }
 }

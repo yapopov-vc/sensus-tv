@@ -74,8 +74,11 @@ Item {
     property var films: []
     property string filmRefuse: ""
     property bool filmWatch: false
+    property bool watching: false
+    property string seekNote: ""
     property string currentKey: ""
     property int tab: 0
+    onTabChanged: if (tab !== 0 && !filmWatch) watching = false
     property string page: ""                // "", "add", "url", "usb", "phone", "diagnostics"
     property var candidate: null
     property bool videoOnly: false
@@ -527,6 +530,7 @@ Item {
         if (index < 0 || index >= channels.length)
             return;
         var ch = channels[index];
+        watching = true;
         currentKey = ch.key;
         model.last = ch.key;
         save();
@@ -612,15 +616,33 @@ Item {
 
     function watchFilm(film) {
         pendingSeek = 0;
+        seekNote = "";
+        watching = true;
         currentKey = film.key;
         model.last = film.key;
         save();
         playChannel(film);
     }
 
+    function leaveWatch() {
+        savePlace();
+        watching = false;
+        videoOnly = false;
+        video.stop();
+        wantsStop();
+        if (filmWatch) {
+            filmWatch = false;
+            filmRefuse = "";
+            if (channels.length && indexOfKey(currentKey) < 0)
+                currentKey = channels[0].key;
+        }
+    }
+
     function resumeFilm(film) {
         var places = model.places || ({});
         pendingSeek = places[film.key] || 0;
+        seekNote = "";
+        watching = true;
         currentKey = film.key;
         model.last = film.key;
         save();
@@ -664,6 +686,12 @@ Item {
         else if (key === "playpause") video.togglePause();
     }
     onSteeringSerialChanged: steering(steeringKey)
+    onPlayerDetailChanged: {
+        if (playerDetail.indexOf("переход не удался") >= 0)
+            seekNote = "Переход не удался";
+        else if (seekNote !== "" && playerState === "playing")
+            seekNote = "";
+    }
 
     Keys.onPressed: {
         if (event.key === Qt.Key_MediaNext) steering("next");
@@ -719,6 +747,7 @@ Item {
         VideoArea {
             id: video
             objectName: "video"
+            visible: root.watching || !root.full
             x: root.full ? 0 : Math.round((parent.width - width) / 2)
             y: root.full && root.videoOnly ? Math.round((parent.height - height) / 2) : 0
             width: root.full ? parent.width : Math.round(height * 16 / 9)
@@ -734,12 +763,13 @@ Item {
             hostState: root.playerState
             quality: root.quality
             playerDetail: root.playerDetail
-            covered: root.page !== ""
+            covered: root.page !== "" || (root.full && !root.watching)
             onTapped: if (root.full && root.pictureAllowed) root.videoOnly = !root.videoOnly
             onWantsPlay: root.wantsPlay(url)
             onWantsStop: root.wantsStop()
             onWantsPause: root.wantsPause(paused ? 1 : 0)
-            onWantsSeek: root.wantsSeek(ms)
+            onWantsSeek: { root.seekNote = ""; root.wantsSeek(ms); }
+            onRetry: if (root.current) root.playChannel(root.current)
             hostClock: root.playerClock
             onPlaced: root.videoPlace(x, y, w, h, picture ? 1 : 0)
         }
@@ -749,7 +779,8 @@ Item {
             visible: root.videoOnly && root.full
             x: Theme.pad; y: Theme.pad
             width: parent.width - 2 * Theme.pad
-            text: root.current ? (root.currentIndex + 1) + "  " + root.current.name : ""
+            text: root.current ? (root.filmWatch ? root.current.name : (root.currentIndex + 1) + "  " + root.current.name) : ""
+            wrapMode: Text.WordWrap
             color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.sizeTitle
         }
         Text {
@@ -764,15 +795,16 @@ Item {
         NowBar {
             id: nowBar
             objectName: "nowBar"
-            visible: !root.videoOnly || !root.full
+            visible: (!root.videoOnly || !root.full) && (root.watching || !root.full)
             y: root.full ? video.height : parent.height - height
             width: parent.width
             number: root.currentIndex >= 0 ? String(root.currentIndex + 1) : ""
             channelName: root.current ? root.current.name : ""
-            programme: root.current ? root.current.now : ""
+            programme: root.seekNote !== "" ? root.seekNote : (root.current ? root.current.now : "")
             paused: video.state_ === "paused"
             favorite: root.current ? root.current.favorite : false
             compact: !root.full
+            film: root.filmWatch
             testBadge: root.testOverride
             onPrevious: root.step(-1)
             onNext: root.step(1)
@@ -786,39 +818,164 @@ Item {
             onExpand: root.wantsFullScreen()
         }
 
-        Row {
-            id: filmControls
-            visible: root.filmWatch && root.full && !root.videoOnly
+        Item {
+            id: timeline
+            visible: root.watching && root.filmWatch && root.full && !root.videoOnly && video.canSeek() && root.pictureAllowed
             x: Theme.pad
             y: nowBar.y + nowBar.height
+            width: parent.width - 2 * Theme.pad
+            height: 72
+            function clock(ms) {
+                var s = Math.floor((ms > 0 ? ms : 0) / 1000);
+                var h = Math.floor(s / 3600);
+                var m = Math.floor((s % 3600) / 60);
+                var sec = s % 60;
+                var mm = (h > 0 && m < 10 ? "0" : "") + m;
+                var ss = (sec < 10 ? "0" : "") + sec;
+                return h > 0 ? h + ":" + mm + ":" + ss : m + ":" + ss;
+            }
+            function seekAt(x) {
+                var span = video.durationMs();
+                if (!(span > 0) || width <= 0)
+                    return;
+                var at = Math.round(span * Math.max(0, Math.min(width, x)) / width);
+                video.seekMs(at);
+            }
+            Text {
+                x: 0
+                y: 0
+                text: timeline.clock(video.positionMs())
+                color: Theme.text
+                font.family: Theme.font
+                font.pixelSize: Theme.sizeSmall
+            }
+            Text {
+                anchors.right: parent.right
+                y: 0
+                text: timeline.clock(video.durationMs())
+                color: Theme.textDim
+                font.family: Theme.font
+                font.pixelSize: Theme.sizeSmall
+            }
+            Rectangle {
+                id: track
+                x: 0
+                y: 40
+                width: parent.width
+                height: 16
+                radius: 8
+                color: Theme.surface
+                Rectangle {
+                    width: video.durationMs() > 0 ? Math.round(parent.width * video.positionMs() / video.durationMs()) : 0
+                    height: parent.height
+                    radius: 8
+                    color: Theme.accent
+                }
+            }
+            MouseArea {
+                anchors.fill: parent
+                onClicked: timeline.seekAt(mouse.x)
+                onPositionChanged: if (pressed) timeline.seekAt(mouse.x)
+            }
+        }
+
+        Flow {
+            id: filmControls
+            visible: root.watching && root.filmWatch && root.full && !root.videoOnly
+            x: Theme.pad
+            y: timeline.visible ? timeline.y + timeline.height : nowBar.y + nowBar.height
+            width: parent.width - 2 * Theme.pad
             spacing: 8
-            height: 56
+            height: childrenRect.height
             SensusButton {
-                width: 200
+                width: 168
                 pixels: Theme.sizeSmall
                 label: video.state_ === "paused" ? "Продолжить" : "Пауза"
                 onTapped: { video.togglePause(); root.savePlace(); }
             }
             SensusButton {
-                width: 110
+                width: 100
                 pixels: Theme.sizeSmall
                 visible: video.canSeek()
                 label: "−10 с"
                 onTapped: video.seekBy(-10000)
             }
             SensusButton {
-                width: 110
+                width: 100
                 pixels: Theme.sizeSmall
                 visible: video.canSeek()
                 label: "+10 с"
                 onTapped: video.seekBy(10000)
             }
             SensusButton {
-                width: 230
+                width: 280
                 pixels: Theme.sizeSmall
                 visible: !!root.nextFilm()
                 label: "Следующая серия"
                 onTapped: { var n = root.nextFilm(); if (n) root.watchFilm(n); }
+            }
+            SensusButton {
+                width: 160
+                pixels: Theme.sizeSmall
+                label: "К списку"
+                onTapped: root.leaveWatch()
+            }
+        }
+
+        SensusButton {
+            id: channelBack
+            visible: root.watching && !root.filmWatch && root.full && !root.videoOnly
+            x: Theme.pad
+            y: nowBar.y + nowBar.height + 8
+            width: 180
+            label: "К списку"
+            onTapped: root.leaveWatch()
+        }
+
+        Rectangle {
+            id: browseHead
+            visible: root.full && !root.watching && !root.videoOnly && root.tab === 0
+            y: 0
+            width: parent.width
+            height: 96
+            color: Theme.bg
+            Text {
+                x: Theme.pad
+                y: 12
+                width: parent.width - 220
+                text: root.current && !root.filmWatch ? root.current.name : "Канал не выбран"
+                elide: Text.ElideRight
+                color: Theme.text
+                font.family: Theme.font
+                font.pixelSize: Theme.sizeBody
+            }
+            Text {
+                x: Theme.pad
+                y: 52
+                width: parent.width - 220
+                visible: root.testOverride
+                text: "ТЕСТ: видео без учёта движения"
+                elide: Text.ElideRight
+                color: "#ff5fd2"
+                font.family: Theme.font
+                font.pixelSize: Theme.sizeTiny
+            }
+            SensusButton {
+                anchors.right: parent.right
+                anchors.rightMargin: Theme.pad
+                anchors.verticalCenter: parent.verticalCenter
+                width: 180
+                primary: true
+                label: "Смотреть"
+                onTapped: {
+                    if (root.current && !root.filmWatch) {
+                        root.watching = true;
+                        root.playChannel(root.current);
+                    } else if (root.channels.length) {
+                        root.watching = true;
+                        root.tune(0);
+                    }
+                }
             }
         }
 
@@ -826,16 +983,16 @@ Item {
             id: tabs
             objectName: "tabs"
             visible: root.full && !root.videoOnly
-            y: filmControls.visible ? filmControls.y + filmControls.height : nowBar.y + nowBar.height
+            y: root.watching ? (filmControls.visible ? filmControls.y + filmControls.height : (channelBack.visible ? channelBack.y + channelBack.height + 8 : nowBar.y + nowBar.height)) : (browseHead.visible ? browseHead.height : 0)
             width: parent.width
             labels: ["Каналы", "Фильмы", "Сериалы", "Источники", "Настройки"]
             current: root.tab
-            onPicked: root.tab = index
+            onPicked: { root.tab = index; if (index !== 0 && !root.filmWatch) root.watching = false; if (index === 0 && root.filmWatch) root.leaveWatch(); }
         }
 
         Item {
             id: content
-            visible: root.full && !root.videoOnly
+            visible: root.full && !root.videoOnly && !root.watching
             y: tabs.y + tabs.height
             width: parent.width
             height: parent.height - y
@@ -847,7 +1004,8 @@ Item {
                 channels: root.channels
                 currentKey: root.currentKey
                 offerGuide: false
-                onPicked: { root.filmWatch = false; root.filmRefuse = ""; root.tune(index); }
+                onPicked: { root.currentKey = root.channels[index].key; }
+                onAddPlaylist: root.openPage("add")
                 onFavoriteToggled: {
                     Sources.toggleFavorite(root.model, root.channels[index].key);
                     root.save();

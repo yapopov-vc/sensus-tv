@@ -29,6 +29,7 @@ Rectangle {
     signal wantsSeek(int ms)
     property string hostClock: ""               // "time span seekable" from the unit
     signal placed(int x, int y, int w, int h, bool picture)
+    signal retry()
 
     color: "#000000"
     clip: true
@@ -164,8 +165,8 @@ Rectangle {
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
         text: area.refuseText !== "" ? area.refuseText :
-              area.state_ === "loading" ? ("Подключаюсь\u2026" + (area.playerDetail !== "" ? "\n" + area.playerDetail : "")) :
-              area.state_ === "error" ? ((area.filmMode ? "Этот файл сейчас не играет" : "Канал недоступен") + (area.playerDetail !== "" ? "\n" + area.playerDetail : "")) :
+              area.state_ === "loading" ? "Подключаюсь\u2026" :
+              area.state_ === "error" ? (area.filmMode ? "Этот файл сейчас не играет" : "Канал недоступен") :
               area.state_ === "noplayer" ? "Видео здесь будет показываться.\nПлеера в этой тестовой сборке ещё нет." : (area.filmMode ? "Выберите фильм" : "Выберите канал")
         color: area.state_ === "error" ? Theme.bad : area.state_ === "noplayer" ? Theme.good : Theme.textDim
         font.family: Theme.font
@@ -174,15 +175,26 @@ Rectangle {
     Text {
         anchors.centerIn: parent
         visible: area.pictureAllowed && area.state_ === "paused"
-        text: area.filmMode ? "Стоп" : "\u275a\u275a"
+        text: "Пауза"
         color: "#ccffffff"
-        font.pixelSize: 96
+        font.family: Theme.font
+        font.pixelSize: Theme.sizeLarge
+    }
+    SensusButton {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Theme.pad
+        width: 220
+        visible: area.filmMode && area.state_ === "error"
+        primary: true
+        label: "Повторить"
+        onTapped: area.retry()
     }
 
     MouseArea { anchors.fill: parent; onClicked: area.tapped() }
 
     Column {
-        x: 16; y: 16
+        x: Theme.pad; y: Theme.pad
         spacing: 8
         Badge {
             objectName: "overrideBadge"

@@ -37,6 +37,8 @@ static int max_height = DEFAULT_HEIGHT;
 static int chosen_w, chosen_h, chosen_bw;
 static u32 segment_ms, shown_window, shown_rate, shown_tick;
 static int decoder_w, decoder_h;
+static int film_session;
+static u32 film_mark;
 
 static int stopped(int seq) { return stop_now || seq != want_seq; }
 static void set_trouble(const char *t) { lock_in(&lk); str_copy(trouble, sizeof trouble, t); lock_out(&lk); }
@@ -194,7 +196,8 @@ static void got_video(void *ctx, const u8 *p, u32 n, u32 ms)
 {
   (void)ctx;
   if (!any_video) { any_video = 1; first_ms = ms; first_tick = GetTickCount(); }
-  if (video_on && audio_ms && (ms + 800 < audio_ms || ms > audio_ms + 2500)) {
+  /* A film keeps its decoder. Restarting it on a clock jump held one picture for seconds on the car. */
+  if (!film_session && video_on && audio_ms && (ms + 800 < audio_ms || ms > audio_ms + 2500)) {
     video_restart();
     sound_flush();
     audio_ms = ms;
@@ -282,6 +285,7 @@ static void begin(void)
   segment_ms = shown_window = shown_rate = 0;
   shown_tick = GetTickCount();
   decoder_w = decoder_h = 0;
+  chosen_w = chosen_h = chosen_bw = 0;
   set_step("старт");
 }
 static void end(void)
@@ -338,14 +342,22 @@ static void session(int seq, const char *url)
   if (mp4_is_url(url)) {
     where w;
     set_step("фильм");
-    if (!split(url, &w)) { set_trouble("адрес фильма не читается"); player_state = PLAYER_ERROR; return; }
+    film_session = 1;
+    film_mark = GetTickCount();
+    if (!split(url, &w)) { set_trouble("адрес фильма не читается"); player_state = PLAYER_ERROR; film_session = 0; return; }
     demux.audio_aac = 1;                               /* the MP4 reader hands AAC, not a transport stream */
     if (!mp4_play(h, url, &w.s, w.path, &stop_now, &paused, got_video, got_audio, 0)) {
-      if (!stopped(seq)) { set_trouble("этот файл MP4 сейчас не открывается"); player_state = PLAYER_ERROR; }
+      if (!stopped(seq)) {
+        const char *why = mp4_why();
+        set_trouble(why && why[0] ? why : "этот файл сейчас не играет");
+        LOG("[player] mp4 open failed: %s", trouble);
+        player_state = PLAYER_ERROR;
+      }
     } else if (!stopped(seq)) {
-      LOG("[player] the film has ended");
-      player_state = PLAYER_IDLE;
+      if (player_state == PLAYER_ERROR) LOG("[player] the film was closed: %s", trouble);
+      else { LOG("[player] the film has ended"); player_state = PLAYER_IDLE; }
     }
+    film_session = 0;
     end();
     return;
   }
@@ -456,6 +468,27 @@ void player_seek(int ms)
 u32 player_time(void) { return mp4_can_seek() ? mp4_time() : player_clock(); }
 u32 player_span(void) { return mp4_can_seek() ? mp4_span() : 0; }
 int player_can_seek(void) { return mp4_can_seek(); }
+void player_watch(void)
+{
+  u32 out = 0, copied = 0, plain = 0;
+  if (!film_session || paused) return;
+  if (player_state != PLAYER_LOADING && player_state != PLAYER_PLAYING) return;
+  if (mp4_seek_failed())
+    set_trouble("переход не удался");
+  else if (str_eq(player_trouble(), "переход не удался"))
+    set_trouble("");
+  video_picture_stats(&out, &copied, &plain);
+  if (out || audio_frames) {
+    film_mark = GetTickCount();
+    if (player_state == PLAYER_LOADING && out) mark_playing();
+    return;
+  }
+  if (GetTickCount() - film_mark < 20000) return;
+  LOG("[player] the film gave no picture and no sound");
+  set_trouble("этот файл сейчас не играет");
+  player_state = PLAYER_ERROR;
+  stop_now = 1;
+}
 void player_picture(int on) { picture_on = on; }
 void player_max_height(int height) { if (height > 0) max_height = height; }
 void player_variant(int w, int h, int bw) { chosen_w = w; chosen_h = h; chosen_bw = bw; }
@@ -491,7 +524,7 @@ void player_detail(char *out, int cap)
       where, last_http, playlist_ok ? "есть" : "нет", segments_read, segments_begun, bytes_read, segment_ms,
       chosen_w, chosen_h, chosen_bw, decoder_w, decoder_h, shown_rate,
       v, shown, skipped, row_drops, video_pushed, video_drops, frames_queued(), out_n, copied, plain, video_copy_ms(), picture_upload_ms(), s, audio_frames, aac_bad,
-      trouble[0] ? "; " : "", trouble[0] ? trouble : "");
+      (trouble[0] || mp4_seek_failed()) ? "; " : "", mp4_seek_failed() ? "переход не удался" : (trouble[0] ? trouble : ""));
   if (video_on && GetTickCount() - told_tick >= 1000) {
     told_tick = GetTickCount();
     LOG("[player] очередь %d; декодер отдал %u; скопировано %u; без копии %u; сброшено %u; кадров/с %u; копия %u мс; текстура %u мс",

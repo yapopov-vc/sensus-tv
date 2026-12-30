@@ -11,7 +11,7 @@ Item {
         if (player.error !== MediaPlayer.NoError) return "error";
         if (player.playbackState === MediaPlayer.PausedState) return "paused";
         if (player.playbackState === MediaPlayer.PlayingState)
-            return player.status === MediaPlayer.Buffered || player.status === MediaPlayer.EndOfMedia ? "playing" : "loading";
+            return player.status === MediaPlayer.InvalidMedia ? "error" : "playing";
         return player.source.toString() === "" ? "idle" : "loading";
     }
 

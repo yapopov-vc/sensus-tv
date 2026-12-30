@@ -11,21 +11,23 @@ Rectangle {
     property string programme: ""
     property bool paused: false
     property bool favorite: false
-    property bool compact: false            // the widget on the home screen
-    property bool testBadge: false          // the test override is on: shown here too, as the unit draws its video over the page
+    property bool compact: false
+    property bool testBadge: false
+    property bool film: false
     signal previous()
     signal next()
     signal playPause()
     signal toggleFavorite()
     signal expand()
-    height: 96
+    height: bar.testBadge && bar.programme === "Переход не удался" ? 120 : 96
     color: Theme.bgRaised
 
     Text {
         id: num
         x: Theme.pad
         anchors.verticalCenter: parent.verticalCenter
-        width: 56
+        width: bar.film ? 0 : 56
+        visible: !bar.film
         text: bar.number
         color: Theme.accent
         font.family: Theme.font
@@ -39,7 +41,9 @@ Rectangle {
         spacing: 2
         Text {
             width: parent.width
-            text: bar.channelName !== "" ? bar.channelName : "Нет канала"
+            text: bar.channelName !== "" ? bar.channelName : (bar.film ? "Нет фильма" : "Нет канала")
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
             elide: Text.ElideRight
             color: Theme.text
             font.family: Theme.font
@@ -49,7 +53,7 @@ Rectangle {
             width: parent.width
             visible: bar.testBadge
             text: "ТЕСТ: видео без учёта движения"
-            elide: Text.ElideRight
+            wrapMode: Text.Wrap
             color: "#ff5fd2"
             font.family: Theme.font
             font.pixelSize: Theme.sizeTiny
@@ -57,7 +61,7 @@ Rectangle {
         Text {
             width: parent.width
             text: bar.programme
-            visible: text !== "" && !bar.testBadge
+            visible: text !== "" && (!bar.testBadge || bar.programme === "Переход не удался")
             elide: Text.ElideRight
             color: Theme.textDim
             font.family: Theme.font
@@ -70,11 +74,11 @@ Rectangle {
         anchors.rightMargin: Theme.gap
         anchors.verticalCenter: parent.verticalCenter
         spacing: 8
-        SensusButton { visible: !bar.compact; width: 80; flat: true; glyph: bar.favorite ? "\u2605" : "\u2606"; pixels: 30; onTapped: bar.toggleFavorite() }
-        SensusButton { objectName: "prev"; width: 88; glyph: "\u23ee"; pixels: 30; onTapped: bar.previous() }
-        SensusButton { objectName: "playPause"; width: 88; glyph: bar.paused ? "\u25b6" : "\u23f8"; pixels: 30; onTapped: bar.playPause() }
-        SensusButton { objectName: "next"; width: 88; glyph: "\u23ed"; pixels: 30; onTapped: bar.next() }
-        SensusButton { objectName: "expand"; visible: bar.compact; width: 88; glyph: "\u2922"; pixels: 30; onTapped: bar.expand() }
+        SensusButton { visible: !bar.compact; width: 88; flat: true; label: "Избр."; pixels: Theme.sizeTiny; onTapped: bar.toggleFavorite() }
+        SensusButton { objectName: "prev"; visible: !bar.film; width: 88; label: "Пред."; pixels: Theme.sizeTiny; onTapped: bar.previous() }
+        SensusButton { objectName: "playPause"; width: bar.paused ? 168 : 96; label: bar.paused ? "Продолжить" : "Пауза"; pixels: Theme.sizeTiny; onTapped: bar.playPause() }
+        SensusButton { objectName: "next"; visible: !bar.film; width: 88; label: "След."; pixels: Theme.sizeTiny; onTapped: bar.next() }
+        SensusButton { objectName: "expand"; visible: bar.compact; width: 110; label: "Экран"; pixels: Theme.sizeSmall; onTapped: bar.expand() }
     }
     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.line }
 }
