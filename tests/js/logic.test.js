@@ -211,6 +211,10 @@ test('sources: VGTRK is on by default, other packs are one tap away', () => {
   const catalog = Sources.parseCatalog(catalogText);
   const state = Sources.defaultState(catalog);
   assert.ok(Sources.hasPack(state, 'ru-vgtrk'));
+  assert.ok(Sources.ensureArchiveLibrary(state));
+  assert.ok(Sources.findSource(state, Sources.ARCHIVE_LIBRARY_ID).text.indexOf('His Girl Friday') >= 0);
+  assert.ok(Sources.findSource(state, Sources.ARCHIVE_LIBRARY_ID).text.indexOf('S01E09') >= 0);
+  assert.strictEqual(Sources.ensureArchiveLibrary(state), false);
   assert.ok(!Sources.hasPack(state, 'intl-public'));
   assert.ok(Sources.addPack(state, catalog, 'intl-public'));
   assert.strictEqual(Sources.addPack(state, catalog, 'intl-public'), '');

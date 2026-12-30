@@ -125,6 +125,8 @@ Item {
     function start() {
         catalog = Sources.parseCatalog(catalogText);
         model = Sources.load(stored, catalog);
+        if (Sources.ensureArchiveLibrary(model))
+            save();
         testOverride = model.testOverride === undefined ? Motion.TEST_OVERRIDE_DEFAULT : !!model.testOverride;
         if (testOverride)
             logLine("[car] test override on");

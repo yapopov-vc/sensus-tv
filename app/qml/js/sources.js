@@ -122,6 +122,44 @@ function findSource(state, id) {
     return null;
 }
 
+// Legal titles the car player can open: H.264 and AAC at 48 kHz. The decoder refuses any other AAC rate.
+var ARCHIVE_LIBRARY_ID = "pack:archive-films";
+var ARCHIVE_LIBRARY_TEXT = "#EXTM3U\n" +
+    "#EXTINF:5505,His Girl Friday\nhttps://archive.org/download/his_girl_friday/his_girl_friday_512kb.mp4\n" +
+    "#EXTINF:4483,House on Haunted Hill\nhttps://archive.org/download/house_on_haunted_hill_ipod/house_on_haunted_hill_512kb.mp4\n" +
+    "#EXTINF:5129,Teenagers from Outer Space\nhttps://archive.org/download/TeenagersFromOuterSpace/TeenagersFromOuterSpace_512kb.mp4\n" +
+    "#EXTINF:1006,Flash Gordon Conquers the Universe S01E09\nhttps://archive.org/download/flash_gordon9/flash_gordon_ep09_512kb.mp4\n" +
+    "#EXTINF:905,Flash Gordon Conquers the Universe S01E11\nhttps://archive.org/download/flash_gordon11/flash_gordon_ep11_512kb.mp4\n" +
+    "#EXTINF:1840,The Vigilantes Are Coming S01E01\nhttps://archive.org/download/TheVigilantesAreComingChapter1/VrC1_512kb.mp4\n" +
+    "#EXTINF:1048,The Vigilantes Are Coming S01E07\nhttps://archive.org/download/TheVigilantesAreComingChapter7/Vrc7_512kb.mp4\n";
+
+function ensureArchiveLibrary(state) {
+    var src = findSource(state, ARCHIVE_LIBRARY_ID);
+    if (!src) {
+        state.sources.push({
+            id: ARCHIVE_LIBRARY_ID,
+            kind: "playlist",
+            name: "Фильмы и сериалы",
+            url: "",
+            epgUrl: "",
+            text: ARCHIVE_LIBRARY_TEXT,
+            epgText: "",
+            origin: "url",
+            fileName: "",
+            fileUrl: "",
+            enabled: true
+        });
+        return true;
+    }
+    if (src.text !== ARCHIVE_LIBRARY_TEXT) {
+        src.text = ARCHIVE_LIBRARY_TEXT;
+        src.name = "Фильмы и сериалы";
+        src.enabled = true;
+        return true;
+    }
+    return false;
+}
+
 function hostName(url) {
     var u = Url.parse(url);
     return u ? u.host : "";
