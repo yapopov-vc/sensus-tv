@@ -809,7 +809,7 @@ Item {
                 onTapped: video.seekBy(10000)
             }
             SensusButton {
-                width: 180
+                width: 230
                 visible: !!root.nextFilm()
                 label: "Следующая серия"
                 onTapped: { var n = root.nextFilm(); if (n) root.watchFilm(n); }
