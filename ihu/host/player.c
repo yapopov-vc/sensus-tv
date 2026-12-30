@@ -14,6 +14,7 @@
 #include "media.h"
 #include "aac.h"
 #include "http.h"
+#include "mp4.h"
 
 enum { URL_MOST = 1024, PLAYLIST_MOST = 512 * 1024, SEGMENTS = 128, READ = 16384, DEFAULT_HEIGHT = 720, POLL_MS = 300 };
 
@@ -320,6 +321,19 @@ static void session(int seq, const char *url)
   player_state = PLAYER_LOADING;
   set_trouble("");
   begin();
+  if (mp4_is_url(url)) {
+    where w;
+    set_step("фильм");
+    if (!split(url, &w)) { set_trouble("адрес фильма не читается"); player_state = PLAYER_ERROR; return; }
+    if (!mp4_play(h, url, &w.s, w.path, &stop_now, got_video, got_audio, 0)) {
+      if (!stopped(seq)) { set_trouble("этот файл MP4 сейчас не открывается"); player_state = PLAYER_ERROR; }
+    } else if (!stopped(seq)) {
+      LOG("[player] the film has ended");
+      player_state = PLAYER_IDLE;
+    }
+    end();
+    return;
+  }
   char *text = fetch(h, url, &n, &status);
   if (!text) { player_state = PLAYER_ERROR; LOG("[player] the playlist does not come: %d", status); return; }
   if (str_find(text, "#EXT-X-STREAM-INF") >= 0) {

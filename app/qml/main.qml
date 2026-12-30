@@ -285,12 +285,35 @@ Item {
         for (var k = 0; k < packs.length; k++)
             rows.push({ sid: "", title: packs[k].title, detail: packs[k].detail, kind: "pack", removable: false,
                         packId: packs[k].packId, section: "Пакеты в одно касание" });
+        if (!hasPlaylistUrl("https://iptv-org.github.io/iptv/index.m3u"))
+            rows.push({ sid: "", title: "IPTV index", detail: "https://iptv-org.github.io/iptv/index.m3u", kind: "pack",
+                        removable: false, packId: "iptv-org", section: "Списки" });
+        if (!hasPlaylistUrl("https://archive.org/download/his_girl_friday/his_girl_friday_512kb.mp4"))
+            rows.push({ sid: "", title: "His Girl Friday", detail: "Internet Archive, общественное достояние", kind: "pack",
+                        removable: false, packId: "archive-his-girl-friday", section: "Списки" });
         return rows;
     }
 
     function isDefaultPack(packId) {
         var pack = Sources.findPack(catalog, packId);
         return !!pack && !!pack["default"];
+    }
+
+    function hasPlaylistUrl(url) {
+        for (var i = 0; i < model.sources.length; i++)
+            if (model.sources[i].url === url)
+                return true;
+        return false;
+    }
+
+    function addNamedPlaylist(name, url) {
+        if (hasPlaylistUrl(url))
+            return;
+        var id = Sources.addPlaylist(model, { name: name, url: url, origin: "url" });
+        loadPlaylist(Sources.findSource(model, id));
+        save();
+        rebuild();
+        toast.show("Список добавлен. Запись, которую плеер не откроет, скажет почему.");
     }
 
     function availablePacks() {
@@ -304,6 +327,19 @@ Item {
     }
 
     function addPack(packId) {
+        if (packId === "iptv-org") {
+            addNamedPlaylist("IPTV index", "https://iptv-org.github.io/iptv/index.m3u");
+            return;
+        }
+        if (packId === "archive-his-girl-friday") {
+            var filmId = Sources.addPlaylist(model, { name: "His Girl Friday", url: "", origin: "url",
+                text: "#EXTM3U\n#EXTINF:5505,His Girl Friday\nhttps://archive.org/download/his_girl_friday/his_girl_friday_512kb.mp4\n" });
+            loadPlaylist(Sources.findSource(model, filmId));
+            save();
+            rebuild();
+            toast.show("Фильм добавлен. Перемотки и продолжения пока нет.");
+            return;
+        }
         if (Sources.addPack(model, catalog, packId)) {
             save();
             rebuild();
@@ -479,7 +515,7 @@ Item {
         quality = "";
         chosenBandwidth = 0;
         filmWatch = !!ch.film;
-        filmRefuse = ch.film ? Vod.refusal(ch.url) : "";
+        filmRefuse = Vod.refusal(ch.url);
         if (filmRefuse !== "") {
             video.stop();
             return;

@@ -1,0 +1,331 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * mp4.c - a progressive MP4 with H.264 and AAC, read by byte ranges. No seek: the file plays from the start.
+ * Samples are handed out in time order. Video is turned into Annex B, sound into ADTS, which the live player already takes. */
+#include "unit.h"
+#include "http.h"
+#include "mp4.h"
+
+#define R(p, i) ((u32)(p)[i] << 24 | (u32)(p)[i + 1] << 16 | (u32)(p)[i + 2] << 8 | (u32)(p)[i + 3])
+
+typedef struct { u32 at, n, ms; } sample;
+typedef struct {
+  sample *s;
+  u32 n, scale, nal;
+  u8 *head;
+  u32 head_n;
+  int aac, hz, ch;
+} track;
+
+static int stopped_now(const volatile int *stop) { return stop && *stop; }
+
+static int range_hop(http *h, const server *s, const char *path, u32 at, u8 *out, u32 n, const volatile int *stop, int hop);
+
+static int range(http *h, const server *s, const char *path, u32 at, u8 *out, u32 n, const volatile int *stop)
+{
+  return range_hop(h, s, path, at, out, n, stop, 0);
+}
+
+static int range_hop(http *h, const server *s, const char *path, u32 at, u8 *out, u32 n, const volatile int *stop, int hop)
+{
+  char hdr[80];
+  u32 got = 0;
+  fmt(hdr, sizeof hdr, "Range: bytes=%u-%u\r\n", at, at + n - 1);
+  int code = http_ask(h, s, "GET", path, hdr, 0);
+  if (hop < 5 && (code == 301 || code == 302 || code == 303 || code == 307 || code == 308)) {
+    const char *to = http_location(h);
+    server next;
+    char next_path[512], origin[200];
+    const char *p, *end;
+    int n = 0;
+    http_close(h);
+    if (!to[0] || !server_parse(&next, to)) return 0;
+    p = to;
+    if (!str_find(p, "https://")) p += 8; else if (!str_find(p, "http://")) p += 7; else return 0;
+    end = p;
+    while (*end && *end != '/' && *end != '?') end++;
+    if (end - to >= (int)sizeof origin) return 0;
+    for (const char *c = to; c < end; c++) origin[n++] = *c;
+    origin[n] = 0;
+    if (*end == '?') fmt(next_path, sizeof next_path, "/%s", end); else str_copy(next_path, sizeof next_path, *end ? end : "/");
+    (void)origin;
+    return range_hop(h, &next, next_path, at, out, n, stop, hop + 1);
+  }
+  if (code != 200 && code != 206) { http_close(h); return 0; }
+  while (got < n && !stopped_now(stop)) {
+    int r = http_read(h, out + got, n - got, 15000);
+    if (r <= 0) { http_close(h); return 0; }
+    got += (u32)r;
+  }
+  http_done(h);
+  return got == n;
+}
+
+static u32 be32(const u8 *p) { return R(p, 0); }
+
+static int box(http *h, const server *s, const char *path, u32 at, u32 end, char type[5], u32 *size, u32 *body, const volatile int *stop)
+{
+  u8 b[16];
+  if (at + 8 > end || !range(h, s, path, at, b, 8, stop)) return 0;
+  *size = be32(b);
+  memcpy(type, b + 4, 4); type[4] = 0;
+  *body = at + 8;
+  if (*size == 1) {
+    if (!range(h, s, path, at + 8, b, 8, stop)) return 0;
+    if (R(b, 0)) return 0;                             /* larger than 4 GB */
+    *size = R(b, 4);
+    *body = at + 16;
+  }
+  return *size >= 8 && at + *size <= end;
+}
+
+static u8 *slurp(http *h, const server *s, const char *path, u32 at, u32 n, const volatile int *stop)
+{
+  u8 *p;
+  if (!n || n > 8u * 1024 * 1024) return 0;
+  p = os_alloc(n);
+  if (!p || !range(h, s, path, at, p, n, stop)) { os_free(p); return 0; }
+  return p;
+}
+
+static const u8 *child(const u8 *p, u32 n, const char *type, u32 *size)
+{
+  u32 at = 0;
+  while (at + 8 <= n) {
+    u32 sz = be32(p + at);
+    if (sz < 8 || at + sz > n) return 0;
+    if (!memcmp(p + at + 4, type, 4)) { *size = sz - 8; return p + at + 8; }
+    at += sz;
+  }
+  return 0;
+}
+
+static int tables(const u8 *stbl, u32 n, track *t)
+{
+  u32 sz, i, k;
+  const u8 *stts = child(stbl, n, "stts", &sz), *stsz = child(stbl, n, "stsz", &sz), *stsc = child(stbl, n, "stsc", &sz);
+  const u8 *stco = child(stbl, n, "stco", &sz), *co64 = child(stbl, n, "co64", &sz);
+  u32 samples, chunks, maps;
+  if (!stts || !stsz || !stsc || (!stco && !co64)) return 0;
+  stsz = child(stbl, n, "stsz", &sz);
+  samples = be32(stsz + 8);
+  if (!samples || samples > 400000) return 0;
+  t->s = os_alloc(samples * sizeof *t->s);
+  if (!t->s) return 0;
+  t->n = samples;
+  {
+    u32 fixed = be32(stsz + 4);
+    for (i = 0; i < samples; i++) t->s[i].n = fixed ? fixed : be32(stsz + 12 + i * 4);
+  }
+  stts = child(stbl, n, "stts", &sz);
+  {
+    u32 entries = be32(stts + 4), at = 0, when = 0;
+    for (i = 0; i < entries && at < samples; i++) {
+      u32 count = be32(stts + 8 + i * 8), delta = be32(stts + 12 + i * 8);
+      for (k = 0; k < count && at < samples; k++, at++) {
+        t->s[at].ms = t->scale ? (u32)((u64)when * 1000u / t->scale) : 0;
+        when += delta;
+      }
+    }
+  }
+  stsc = child(stbl, n, "stsc", &sz);
+  maps = be32(stsc + 4);
+  stco = child(stbl, n, "stco", &sz);
+  co64 = stco ? 0 : child(stbl, n, "co64", &sz);
+  chunks = be32((stco ? stco : co64) + 4);
+  {
+    u32 sample_at = 0, map = 0;
+    for (i = 0; i < chunks && sample_at < samples; i++) {
+      u32 off, per;
+      while (map + 1 < maps && be32(stsc + 8 + (map + 1) * 12) <= i + 1) map++;
+      per = be32(stsc + 12 + map * 12);
+      if (stco) off = be32(stco + 8 + i * 4);
+      else {
+        const u8 *e = co64 + 8 + i * 8;
+        if (R(e, 0)) return 0;
+        off = R(e, 4);
+      }
+      for (k = 0; k < per && sample_at < samples; k++, sample_at++) {
+        t->s[sample_at].at = off;
+        off += t->s[sample_at].n;
+      }
+    }
+    if (sample_at != samples) return 0;
+  }
+  return 1;
+}
+
+static int video_head(const u8 *stsd, u32 n, track *t)
+{
+  u32 sz;
+  const u8 *avc1 = child(stsd + 8, n > 8 ? n - 8 : 0, "avc1", &sz);
+  const u8 *avcC;
+  u32 csz, at, count;
+  if (!avc1 || sz < 78) return 0;
+  avcC = child(avc1 + 78, sz - 78, "avcC", &csz);
+  if (!avcC || csz < 7) return 0;
+  t->nal = (avcC[4] & 3) + 1;
+  t->head = os_alloc(1024);
+  if (!t->head) return 0;
+  at = 6;
+  count = avcC[5] & 31;
+  for (u32 i = 0; i < count && at + 2 <= csz; i++) {
+    u32 len = (u32)avcC[at] << 8 | avcC[at + 1];
+    at += 2;
+    if (at + len > csz || t->head_n + 4 + len > 1024) return 0;
+    t->head[t->head_n++] = 0; t->head[t->head_n++] = 0; t->head[t->head_n++] = 0; t->head[t->head_n++] = 1;
+    memcpy(t->head + t->head_n, avcC + at, len);
+    t->head_n += len;
+    at += len;
+  }
+  if (at < csz) {
+    count = avcC[at++];
+    for (u32 i = 0; i < count && at + 2 <= csz; i++) {
+      u32 len = (u32)avcC[at] << 8 | avcC[at + 1];
+      at += 2;
+      if (at + len > csz || t->head_n + 4 + len > 1024) return 0;
+      t->head[t->head_n++] = 0; t->head[t->head_n++] = 0; t->head[t->head_n++] = 0; t->head[t->head_n++] = 1;
+      memcpy(t->head + t->head_n, avcC + at, len);
+      t->head_n += len;
+      at += len;
+    }
+  }
+  return t->head_n > 0;
+}
+
+static int audio_head(const u8 *stsd, u32 n, track *t)
+{
+  u32 sz;
+  const u8 *mp4a = child(stsd + 8, n > 8 ? n - 8 : 0, "mp4a", &sz);
+  if (!mp4a || sz < 28) return 0;
+  t->ch = (mp4a[16] << 8) | mp4a[17];
+  t->hz = (int)be32(mp4a + 24) >> 16;
+  t->aac = 1;
+  return t->hz > 0;
+}
+
+static int read_trak(const u8 *trak, u32 n, track *video, track *audio)
+{
+  u32 sz, msz, ssz;
+  const u8 *mdia = child(trak, n, "mdia", &sz), *hdlr, *mdhd, *minf, *stbl, *stsd;
+  track *t;
+  if (!mdia) return 0;
+  hdlr = child(mdia, sz, "hdlr", &msz);
+  mdhd = child(mdia, sz, "mdhd", &msz);
+  minf = child(mdia, sz, "minf", &msz);
+  if (!hdlr || !mdhd || !minf || msz < 12) return 0;
+  stbl = child(minf, msz, "stbl", &ssz);
+  if (!stbl) return 0;
+  stsd = child(stbl, ssz, "stsd", &msz);
+  if (!stsd) return 0;
+  if (!memcmp(hdlr + 8, "vide", 4)) t = video;
+  else if (!memcmp(hdlr + 8, "soun", 4)) t = audio;
+  else return 1;
+  t->scale = mdhd[0] == 1 ? 0 : be32(mdhd + 12);
+  if (mdhd[0] == 1) return 0;
+  if (!tables(stbl, ssz, t)) return 0;
+  if (t == video) return video_head(stsd, msz, t);
+  return audio_head(stsd, msz, t);
+}
+
+static void drop(track *t)
+{
+  os_free(t->s); os_free(t->head);
+  memset(t, 0, sizeof *t);
+}
+
+int mp4_is_url(const char *url)
+{
+  const char *q = url, *dot = 0;
+  while (*q && *q != '?' && *q != '#') { if (*q == '.') dot = q; q++; }
+  if (!dot) return 0;
+  return !str_find(dot, ".mp4") || !str_find(dot, ".m4v") || !str_find(dot, ".mov");
+}
+
+int mp4_play(http *h, const char *url, const server *s, const char *path, const volatile int *stop,
+             void (*video)(void *, const u8 *, u32, u32), void (*audio)(void *, const u8 *, u32, u32), void *ctx)
+{
+  u32 at = 0, end = 0, size, body;
+  char type[5];
+  u8 probe[16];
+  u8 *moov = 0;
+  u32 moov_n = 0;
+  track vt, atk;
+  u32 vi = 0, ai = 0;
+  memset(&vt, 0, sizeof vt);
+  memset(&atk, 0, sizeof atk);
+  (void)url;
+  if (!range(h, s, path, 0, probe, 16, stop)) return 0;
+  /* the file size is not known yet: walk boxes until moov, using a large end until a short read fails */
+  end = 0xffffffffu;
+  while (at + 8 < end && !stopped_now(stop)) {
+    if (!box(h, s, path, at, end, type, &size, &body, stop)) break;
+    if (!memcmp(type, "moov", 4)) {
+      moov_n = at + size - body;
+      moov = slurp(h, s, path, body, moov_n, stop);
+      break;
+    }
+    if (size < 8) break;
+    at += size;
+  }
+  if (!moov) return 0;
+  {
+    u32 n = moov_n, p = 0;
+    while (p + 8 <= n) {
+      u32 sz = be32(moov + p);
+      if (sz < 8 || p + sz > n) break;
+      if (!memcmp(moov + p + 4, "trak", 4) && !read_trak(moov + p + 8, sz - 8, &vt, &atk)) { os_free(moov); drop(&vt); drop(&atk); return 0; }
+      p += sz;
+    }
+  }
+  os_free(moov);
+  if (!vt.n) { drop(&vt); drop(&atk); return 0; }
+  LOG("[player] mp4: %u pictures, %u sound frames, %d Hz", vt.n, atk.n, atk.hz);
+  while ((vi < vt.n || ai < atk.n) && !stopped_now(stop)) {
+    int take_video = vi < vt.n && (ai >= atk.n || vt.s[vi].ms <= atk.s[ai].ms);
+    sample *sm = take_video ? &vt.s[vi] : &atk.s[ai];
+    u8 *raw;
+    if (!sm->n || sm->n > 1024u * 1024) break;
+    raw = slurp(h, s, path, sm->at, sm->n, stop);
+    if (!raw) break;
+    if (take_video) {
+      u32 need = vt.head_n + sm->n * 2 + 16, used = 0, in = 0;
+      u8 *out = os_alloc(need + 8);
+      if (!out) { os_free(raw); break; }
+      if (vt.head_n) { memcpy(out, vt.head, vt.head_n); used = vt.head_n; }
+      while (in + vt.nal <= sm->n) {
+        u32 len = 0;
+        for (u32 b = 0; b < vt.nal; b++) len = len << 8 | raw[in + b];
+        in += vt.nal;
+        if (!len || in + len > sm->n || used + 4 + len > need + 8) break;
+        out[used++] = 0; out[used++] = 0; out[used++] = 0; out[used++] = 1;
+        memcpy(out + used, raw + in, len);
+        used += len;
+        in += len;
+      }
+      video(ctx, out, used, sm->ms);
+      os_free(out);
+      vi++;
+    } else {
+      u8 adts[7 + 2048];
+      int freq = 4, hz = atk.hz;
+      if (hz >= 48000) freq = 3; else if (hz >= 44100) freq = 4; else if (hz >= 32000) freq = 5;
+      else if (hz >= 24000) freq = 6; else if (hz >= 22050) freq = 7; else freq = 8;
+      if (sm->n + 7 <= sizeof adts) {
+        u32 frame = sm->n + 7;
+        adts[0] = 0xff; adts[1] = 0xf1;
+        adts[2] = (u8)(0x40 | (freq << 2) | ((atk.ch >> 2) & 1));
+        adts[3] = (u8)(((atk.ch & 3) << 6) | ((frame >> 11) & 3));
+        adts[4] = (u8)(frame >> 3);
+        adts[5] = (u8)(((frame & 7) << 5) | 0x1f);
+        adts[6] = 0xfc;
+        memcpy(adts + 7, raw, sm->n);
+        audio(ctx, adts, frame, sm->ms);
+      }
+      ai++;
+    }
+    os_free(raw);
+  }
+  drop(&vt);
+  drop(&atk);
+  return vi > 0;
+}

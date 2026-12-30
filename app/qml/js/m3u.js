@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Extended M3U playlists (#EXTM3U / #EXTINF). ES5 only: the head unit runs Qt 5.1.
 
-var MAX_CHANNELS = 10000;
+var MAX_CHANNELS = 16000;
 
 function attrs(s) {
     var out = {};

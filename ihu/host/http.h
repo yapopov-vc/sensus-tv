@@ -14,5 +14,6 @@ int http_read(http *h, u8 *p, u32 n, u32 ms);          /* bytes, 0 at the end, -
 void http_done(http *h);                               /* the connection stays open if everything has been read */
 void http_close(http *h);
 const char *http_error(http *h);                       /* for the user */
+const char *http_location(http *h);                    /* the Location header of the last answer, or "" */
 /* the same with the whole answer in memory, ended with a 0; os_free it. 0: http_error, or the status is not 200 to 299 */
 u8 *http_all(http *h, const server *s, const char *method, const char *path, const char *headers, const char *body, u32 most, u32 *n, int *status);

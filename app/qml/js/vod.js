@@ -51,10 +51,13 @@ function durationText(seconds) {
 
 // Why the car player cannot open this address. Empty means the existing HLS player may try.
 function refusal(url) {
-    if (fileFilm(url))
-        return "Этот файл сейчас не играет. Плеер машины открывает HLS, не файл MP4.";
-    if (/\.(ts|mpd)(\?|#|$)/i.test(url || ""))
-        return "Этот файл сейчас не играет.";
+    var u = url || "";
+    if (!/^https?:\/\//i.test(u))
+        return "Этот адрес сейчас не играет.";
+    if (/\.mpd(\?|#|$)/i.test(u))
+        return "Этот поток сейчас не играет: DASH плеер машины не открывает.";
+    if (/\.ts(\?|#|$)/i.test(u))
+        return "Этот файл сейчас не играет. Плеер открывает HLS или MP4.";
     return "";
 }
 

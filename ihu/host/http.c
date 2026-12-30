@@ -23,7 +23,7 @@ struct http {
   enum { LENGTH, CHUNKS, TILL_CLOSED, ENDED } how;
   u32 left;
   int keep, first_chunk;
-  char err[200];
+  char err[200], location[512];
 };
 
 int server_parse(server *s, const char *t)
@@ -232,13 +232,18 @@ static int try_once(http *h, const char *method, const char *path, const char *h
   os_free(q);
   if (e || line(h, l, sizeof l) < 12 || str_find(l, "HTTP/1.")) return -1;
   status = str_int(l + 9, -1);
-  h->how = TILL_CLOSED; h->left = 0; h->keep = 1; h->first_chunk = 1;
+  h->how = TILL_CLOSED; h->left = 0; h->keep = 1; h->first_chunk = 1; h->location[0] = 0;
   for (;;) {
     if ((n = line(h, l, sizeof l)) < 0) return -1;
     if (!n) break;
     if (!str_find(l, "content-length:") && h->how != CHUNKS) { h->how = LENGTH; h->left = (u32)str_int(l + 15, 0); }
     else if (!str_find(l, "transfer-encoding:") && str_find(l, "chunked") > 0) { h->how = CHUNKS; h->left = 0; }
     else if (!str_find(l, "connection:") && str_find(l, "close") > 0) h->keep = 0;
+    else if (!str_find(l, "location:")) {
+      const char *v = l + 9;
+      while (*v == ' ') v++;
+      str_copy(h->location, sizeof h->location, v);
+    }
   }
   if (status == 204 || status == 304 || (h->how == LENGTH && !h->left)) h->how = ENDED;
   return status;
@@ -313,6 +318,7 @@ int http_read(http *h, u8 *p, u32 n, u32 ms)
 }
 void http_done(http *h) { if (h->how != ENDED || !h->keep) http_close(h); }
 const char *http_error(http *h) { return h->err[0] ? h->err : "The connection to the server was lost."; }
+const char *http_location(http *h) { return h && h->location[0] ? h->location : ""; }
 http *http_new(const volatile int *stop) { http *h = os_alloc(sizeof *h); if (h) { h->stop = stop; h->how = ENDED; } return h; }
 
 u8 *http_all(http *h, const server *s, const char *method, const char *path, const char *headers, const char *body, u32 most, u32 *n, int *status)
