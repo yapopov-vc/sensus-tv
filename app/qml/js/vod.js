@@ -146,14 +146,6 @@ function addressEpisode(url, name) {
     return { season: season, episode: episodeNo, title: trimName(name || "") };
 }
 
-// A series whose playlist row has no season, episode, or series word.
-// The title is the only mark these rows carry.
-function seriesTitleOnly(name) {
-    var s = trimName((name || "").replace(/\s*\((?:19|20)\d{2}(?:\s*[-–]\s*(?:19|20)\d{2})?\)\s*$/, ""));
-    s = s.toLowerCase().replace(/ё/g, "е");
-    return s === "кувалда" || s === "иисус из назарета" || s === "екатерина великая";
-}
-
 // Series when the title, the group, or the address names a series or an episode.
 function seriesOf(entry) {
     if (!entry)
@@ -162,8 +154,6 @@ function seriesOf(entry) {
     if (ep)
         return ep;
     if (/(сериал|serial|series)/i.test(entry.group || "") && !liveMark(entry.group))
-        return { season: 0, episode: 0, title: trimName(entry.name || "") };
-    if (seriesTitleOnly(entry.name) && !liveMark(entry.name) && !liveMark(entry.group))
         return { season: 0, episode: 0, title: trimName(entry.name || "") };
     return addressEpisode(entry.url, entry.name);
 }
