@@ -137,13 +137,13 @@ test('hls: variants and the choice for the IHU decoder', () => {
   assert.strictEqual(v[3].h264, false);
   const best = Hls.pick(v);
   assert.strictEqual(best.uri, 'https://live.smotrim.ru/vgtrk/0/russia1-hd/1080p.m3u8');
-  assert.strictEqual(Hls.chooseForFrame(v, 748, 421), null);
+  assert.strictEqual(Hls.chooseForFrame(v, 748, 421).uri, 'https://live.smotrim.ru/vgtrk/0/russia1-hd/576p.m3u8');
   assert.strictEqual(Hls.chooseForFrame(v, 1280, 720).uri, 'https://live.smotrim.ru/vgtrk/0/russia1-hd/720p.m3u8');
   assert.strictEqual(Hls.chooseForFrame(v, 1920, 1080).uri, 'https://live.smotrim.ru/vgtrk/0/russia1-hd/1080p.m3u8');
   const fitted = Hls.variants(MASTER + '#EXT-X-STREAM-INF:BANDWIDTH=400000,CODECS="avc1.42c01e,mp4a.40.2",RESOLUTION=640x360\n360p.m3u8\n', 'https://live.smotrim.ru/vgtrk/0/russia1-hd/index.m3u8');
   assert.strictEqual(Hls.chooseForFrame(fitted, 748, 421).height, 360);
   const only1080 = Hls.variants('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,CODECS="avc1.640028",RESOLUTION=1920x1080\nonly.m3u8\n', 'https://a.ru/i.m3u8');
-  assert.strictEqual(Hls.chooseForFrame(only1080, 748, 421), null);
+  assert.strictEqual(Hls.chooseForFrame(only1080, 748, 421).height, 1080);
   assert.strictEqual(Hls.chooseForFrame(Hls.variants('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS="hvc1.1",RESOLUTION=1280x720\nh.m3u8\n', 'https://a.ru/i.m3u8'), 1280, 720), null);
   const low = Hls.pick(v, { maxWidth: 1280, maxHeight: 720, maxBandwidth: 3000000 });
   assert.strictEqual(low.uri, 'https://live.smotrim.ru/vgtrk/0/russia1-hd/576p.m3u8');

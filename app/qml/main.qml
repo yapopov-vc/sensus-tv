@@ -647,7 +647,7 @@ Item {
             if (r.status === 200 && Hls.isMaster(r.text)) {
                 var v = Hls.chooseForFrame(Hls.variants(r.text, r.url || ch.url), frameWidth, frameHeight);
                 if (!v) {
-                    filmRefuse = "Нет потока, который помещается в кадр.";
+                    filmRefuse = "Нет потока H.264, который плеер открывает.";
                     opening = false;
                     video.stop();
                     return;

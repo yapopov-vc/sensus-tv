@@ -33,8 +33,9 @@ your warranty.
     (`ppng.io` by default), where the car is waiting. The relay only sees ciphertext.
 - **Steering-wheel keys**: next/previous channel and play/pause.
 - **Picture size**: Settings has no resolution choice. The app plays the largest H.264 variant that
-  fits inside the video frame it draws (748×421 on the watch screen). A larger stream is not opened.
-  1080p is not yet confirmed on the unit's decoder in a car.
+  fits inside the video frame it draws (748×421 on the watch screen). If none fits, it plays the
+  smallest variant and scales that picture into the frame. On that watch frame it does not open
+  1280×720 when a smaller variant exists. 1080p is not yet confirmed on the unit's decoder in a car.
 
 ## Video while driving
 

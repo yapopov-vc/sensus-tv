@@ -89,10 +89,30 @@ function fits(v, limits) {
     return v.bandwidth <= limits.maxBandwidth;
 }
 
+// The smallest H.264 variant the decoder can open. Used when none fits inside the frame:
+// that stream is then scaled into the frame. A known smaller size wins over an unknown size.
+function smallest(list) {
+    var best = null;
+    for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        if (!fits(v, LIMITS))
+            continue;
+        if (!best)
+            best = v;
+        else if (v.height && (!best.height || v.height < best.height || (v.height === best.height && v.bandwidth < best.bandwidth)))
+            best = v;
+        else if (!v.height && !best.height && v.bandwidth < best.bandwidth)
+            best = v;
+    }
+    return best;
+}
+
 // The largest H.264 variant that fits inside the drawn frame.
-// Null when none fits: a larger stream is not played.
+// If none fits, the smallest variant the decoder can open, to be scaled into the frame.
+// Null only when the playlist has no such H.264 variant.
 function chooseForFrame(list, frameWidth, frameHeight) {
-    return pick(list, limitsForFrame(frameWidth, frameHeight));
+    var fitted = pick(list, limitsForFrame(frameWidth, frameHeight));
+    return fitted ? fitted : smallest(list);
 }
 
 // The best variant within the limits; null when none fits.

@@ -12,9 +12,8 @@ A stream goes into the catalog only if **all** of this holds:
    URLs, geo-blocking, referer tricks).
 3. **HTTPS.**
 4. **Playable on an IHU 3.2:** an HLS variant with H.264 video up to 1920×1080 and 12 Mbit/s. The app
-   plays the largest variant that fits inside the video frame it draws. A larger variant is not opened,
-   so say so in the pack description when every variant is larger than that frame. DASH is not
-   supported.
+   plays the largest variant that fits inside the video frame it draws. If none fits, it plays the
+   smallest variant and scales that picture into the frame. DASH is not supported.
 5. **Evidence:** `evidence` is an HTTPS page of the broadcaster that shows or links the stream, and
    `officialHosts` (on the channel or its pack) lists the broadcaster's hosts. The checker refuses a
    URL whose host is not in that list or is on `denyHosts`.

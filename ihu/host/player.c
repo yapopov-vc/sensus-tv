@@ -98,17 +98,19 @@ static int attr_int(const char *l, const char *key)
   return at < 0 ? 0 : str_int(l + at + (int)strlen(key), 0);
 }
 
-/* the variant that fits the picture frame: H.264, width and height at most the frame.
- * A larger variant is not played when none fits. The page usually chooses first and passes the media playlist. */
+/* the variant for the picture frame: the largest H.264 that fits inside the frame.
+ * If none fits, the smallest H.264 the decoder can open; the picture is scaled into the frame.
+ * The page usually chooses first and passes the media playlist. */
 static int choose(const char *text, const char *base, char *out, int cap)
 {
   char line[URL_MOST];
   int best_h = -1, best_bw = 0, best_w = 0, have = 0;
+  int small_h = 0, small_bw = 0, small_w = 0, small_have = 0;
   int h = 0, w = 0, bw = 0, h264 = 0, next = 0;
   int limit_h = frame_h > 0 ? frame_h : 421;
   int limit_w = frame_w > 0 ? frame_w : 748;
   int limit_bw = 12000000;
-  char best[URL_MOST] = "";
+  char best[URL_MOST] = "", small[URL_MOST] = "";
   for (const char *p = text; (p = next_line(p, line, sizeof line)) != 0; ) {
     if (!str_find(line, "#EXT-X-STREAM-INF:")) {
       int r = str_find(line, "RESOLUTION="), c = str_find(line, "CODECS=");
@@ -132,6 +134,13 @@ static int choose(const char *text, const char *base, char *out, int cap)
     if (h <= limit_h && (!w || w <= limit_w) && (h > best_h || (h == best_h && bw > best_bw))) {
       best_h = h; best_bw = bw; best_w = w; str_copy(best, sizeof best, line);
     }
+    if (!small_have || (h && (!small_h || h < small_h || (h == small_h && bw < small_bw))) || (!h && !small_h && bw < small_bw)) {
+      small_have = 1; small_h = h; small_bw = bw; small_w = w; str_copy(small, sizeof small, line);
+    }
+  }
+  if (!best[0] && small[0]) {
+    str_copy(best, sizeof best, small);
+    best_w = small_w; best_h = small_h; best_bw = small_bw;
   }
   if (!have || !best[0]) return 0;
   resolve(base, best, out, cap);
@@ -390,7 +399,7 @@ static void session(int seq, const char *url)
   char *text = fetch(h, url, &n, &status);
   if (!text) { player_state = PLAYER_ERROR; LOG("[player] the playlist does not come: %d", status); return; }
   if (str_find(text, "#EXT-X-STREAM-INF") >= 0) {
-    if (!choose(text, url, media_url, sizeof media_url)) { os_free(text); set_trouble("нет потока, который помещается в кадр"); player_state = PLAYER_ERROR; return; }
+    if (!choose(text, url, media_url, sizeof media_url)) { os_free(text); set_trouble("нет потока H.264, который декодер открывает"); player_state = PLAYER_ERROR; return; }
     os_free(text);
     text = 0;
   } else str_copy(media_url, sizeof media_url, url);

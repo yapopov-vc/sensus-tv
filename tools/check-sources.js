@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Checks sources/sources.json: the catalog rules (CONTRIBUTING.md) always, and with --online that
 // every stream loads, offers an H.264 variant up to 1080p (the decoder limit), and serves
-// segments. The report names the variant that fits the 748x421 watch frame.
+// segments. The report names the variant chosen for the 748x421 watch frame.
 //
 //   node tools/check-sources.js [--online] [--probe] [--json report.json] [catalog.json]
 'use strict';
@@ -198,7 +198,7 @@ function markdown(errors, results) {
     out.push('| Pack | Channel | Result | Variant | Hosts |', '|---|---|---|---|---|');
     for (const r of results) {
       const v = r.variant ? `${r.variant.width}x${r.variant.height} ${r.variant.profile} ${(r.variant.bandwidth / 1e6).toFixed(1)} Mbit/s` +
-        (r.variant.defaultHeight && r.variant.defaultHeight !== r.variant.height ? ` (fits watch frame: ${r.variant.defaultHeight}p)` : '') :
+        (r.variant.defaultHeight && r.variant.defaultHeight !== r.variant.height ? ` (watch frame: ${r.variant.defaultHeight}p)` : '') :
         r.probe ? `${r.probe.width}x${r.probe.height} ${r.probe.codec_name}` : '';
       out.push(`| ${r.pack} | ${r.name} | ${r.ok ? 'OK' : r.problems.join('; ')} | ${v} | ${r.hosts.join(', ')} |`);
     }
