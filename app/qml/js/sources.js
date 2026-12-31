@@ -240,9 +240,10 @@ function readSourcesFile(textIn) {
 // Summary for the "check" step: {channels, groups, withGuide, kind}
 function summarize(parsed, guideCount) {
     var live = 0, films = 0, series = 0, untimed = 0, files = 0;
+    var catalogs = Vod.yearCatalogs(parsed.channels);
     for (var i = 0; i < parsed.channels.length; i++) {
         var c = parsed.channels[i];
-        if (Vod.isFilm(c)) {
+        if (Vod.isFilm(c, catalogs)) {
             if (Vod.seriesOf(c)) series++;
             else films++;
             if (Vod.fileFilm(c.url)) files++;

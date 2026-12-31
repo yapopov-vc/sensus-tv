@@ -18,15 +18,35 @@ function liveAddress(url) {
     return /_live(\.|\/|$)/.test(path);
 }
 
-// A group that names on-demand films or series. A cinema channel group stays live:
-// "Киноканалы" and "Кинозалы" are not this mark. "KINO ZAL" is.
+// A group that names on-demand films or series. A live group stays live.
 function vodGroup(group) {
     var g = group || "";
     if (liveMark(g))
         return false;
-    if (/(фильмы|фильм|films|movies|vod|сериалы|сериал|series|serials)/i.test(g))
-        return true;
-    return /(kino|кино)[ _-]?zal([^a-zа-яё]|$)/i.test(g);
+    return /(фильмы|фильм|films|film|movies|movie|vod|сериалы|сериал|series|serials)/i.test(g);
+}
+
+function titleYear(text) {
+    return /(?:^|[^0-9])(?:19|20)\d{2}(?:$|[^0-9])/.test(text || "");
+}
+
+// A group of several titles, most of them carrying a release year, is an on-demand catalog.
+// One live channel with a year in its name does not make the group on-demand.
+function yearCatalogs(channels) {
+    var count = {}, years = {}, out = {}, i, g;
+    for (i = 0; i < channels.length; i++) {
+        g = channels[i].group || "";
+        if (!g || liveMark(g))
+            continue;
+        count[g] = (count[g] || 0) + 1;
+        if (titleYear(channels[i].name))
+            years[g] = (years[g] || 0) + 1;
+    }
+    for (g in count) {
+        if (count[g] >= 8 && (years[g] || 0) * 2 >= count[g])
+            out[g] = true;
+    }
+    return out;
 }
 
 function vodAddress(url) {
@@ -38,15 +58,19 @@ function vodAddress(url) {
 
 // On-demand film or series. A live channel, including a live cinema channel, stays a channel.
 // Doubt stays a channel.
-function isFilm(entry) {
+function isFilm(entry, catalogs) {
     if (!entry)
         return false;
     if (liveMark(entry.group) || liveMark(entry.name))
         return false;
     if (entry.duration > 0 || fileFilm(entry.url))
         return true;
+    if (liveAddress(entry.url))
+        return false;
     if (vodGroup(entry.group) || vodAddress(entry.url))
-        return !liveAddress(entry.url);
+        return true;
+    if (catalogs && entry.group && catalogs[entry.group])
+        return true;
     return false;
 }
 
@@ -98,8 +122,16 @@ function addressEpisode(url, name) {
         season = parseInt(m[1], 10);
         episodeNo = parseInt(m[2], 10);
     }
-    if (!m && !/(сери[яи]|seriya|season[ ._-]*\d)/i.test(file))
+    if (!m)
+        m = /(?:^|[^0-9A-Za-z])(\d{1,2})x(\d{1,3})(?:$|[^0-9A-Za-z])/i.exec(file);
+    if (!m && !/(сери[яи]|seriya|serija|serya|season[ ._-]*\d|pilot)/i.test(file)) {
+        // 01_Badge and Ken_01_BDRip are episode files. A year in the file name is a film.
+        if (/[._-]0\d[._-]/.test(file) && !/^0\d[._-]/.test(file))
+            return { season: 0, episode: 0, title: trimName(name || "") };
+        if (!/(?:19|20)\d{2}/.test(file) && /^0\d[._-]/.test(file))
+            return { season: 0, episode: 0, title: trimName(name || "") };
         return null;
+    }
     if (m) {
         season = parseInt(m[1], 10);
         episodeNo = parseInt(m[2], 10);

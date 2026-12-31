@@ -313,8 +313,9 @@ Item {
             list[i].now = up.length > 0 && up[0].start <= now ? "Сейчас: " + up[0].title : "";
         }
         var live = [], vod = [];
+        var catalogs = Vod.yearCatalogs(list);
         for (var c = 0; c < list.length; c++) {
-            if (Vod.isFilm(list[c])) {
+            if (Vod.isFilm(list[c], catalogs)) {
                 list[c].film = true;
                 vod.push(list[c]);
             } else {

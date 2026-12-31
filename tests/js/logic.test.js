@@ -83,6 +83,18 @@ test('m3u: a positive duration is kept, and a film is not a channel', () => {
   assert.strictEqual(Vod.seriesOf({ name: 'Симпсоны (1989)', group: 'Фильмы', url: 'https://cdn.example.org/vod/S1_E1_Simpsons.m3u8', duration: -1 }).title, 'Симпсоны (1989)');
   assert.strictEqual(Vod.seriesOf({ name: 'Настоящий детектив (2014)', group: 'Movies', url: 'https://cdn.example.org/movie/01_seriya.m3u8', duration: -1 }).episode, 0);
   assert.strictEqual(Vod.isFilm({ name: '2x2', group: "CHILDREN'S", url: 'https://live.example.org/2x2.m3u8', duration: -1 }), false);
+  assert.strictEqual(Vod.seriesOf({ name: 'Крутой Уокер (1993)', group: 'Фильмы', url: 'https://cdn.example.org/vod/01_Badge_of_Honor.m3u8', duration: -1 }).title, 'Крутой Уокер (1993)');
+  assert.strictEqual(Vod.seriesOf({ name: 'Поднятие уровня в одиночку (2024)', group: 'Movies', url: 'https://cdn.example.org/movie/Ken_01_BDRip.m3u8', duration: -1 }).title, 'Поднятие уровня в одиночку (2024)');
+  assert.strictEqual(Vod.seriesOf({ name: 'Банши (2013)', group: 'Фильмы', url: 'https://cdn.example.org/vod/1x01_Pilot.m3u8', duration: -1 }).episode, 1);
+  assert.strictEqual(Vod.seriesOf({ name: 'Такси (1998)', group: 'Фильмы', url: 'https://cdn.example.org/vod/01_Taksi_Taxi_1998.m3u8', duration: -1 }), null);
+  const yearRows = [];
+  for (let i = 0; i < 8; i++)
+    yearRows.push({ name: 'Фильм ' + i + ' (200' + i + ')', group: 'Зал', url: 'https://cdn.example.org/play/' + i + '.m3u8', duration: -1 });
+  yearRows.push({ name: 'Игрун 1997', group: 'Залы', url: 'https://cdn.example.org/hall.m3u8', duration: -1 });
+  const catalogs = Vod.yearCatalogs(yearRows);
+  assert.strictEqual(Vod.isFilm(yearRows[0], catalogs), true);
+  assert.strictEqual(Vod.isFilm(yearRows[8], catalogs), false);
+  assert.strictEqual(Vod.isFilm({ name: 'Сериал Пёс', group: 'Каналы', url: 'https://live.example.org/pes.m3u8', duration: -1 }), false);
   const grouped = Vod.library([
     { key: 'a', name: 'Сериал S01E01', duration: 100, group: '', sourceName: 'Дом' },
     { key: 'b', name: 'Сериал S01E02', duration: 100, group: '', sourceName: 'Дом' },
