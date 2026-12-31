@@ -87,6 +87,11 @@ test('m3u: a positive duration is kept, and a film is not a channel', () => {
   assert.strictEqual(Vod.seriesOf({ name: 'Поднятие уровня в одиночку (2024)', group: 'Movies', url: 'https://cdn.example.org/movie/Ken_01_BDRip.m3u8', duration: -1 }).title, 'Поднятие уровня в одиночку (2024)');
   assert.strictEqual(Vod.seriesOf({ name: 'Банши (2013)', group: 'Фильмы', url: 'https://cdn.example.org/vod/1x01_Pilot.m3u8', duration: -1 }).episode, 1);
   assert.strictEqual(Vod.seriesOf({ name: 'Братья по оружию (2001)', group: 'Фильмы', url: 'https://cdn.example.org/vod/Band_of_Brothers_E01.m3u8', duration: -1 }).episode, 1);
+  assert.strictEqual(Vod.seriesOf({ name: 'Братья Карамазовы (1968)', group: 'Фильмы', url: 'https://cdn.example.org/vod/Bratya_Karamazovy_E01_1968.m3u8', duration: -1 }), null);
+  assert.strictEqual(Vod.seriesOf({ name: 'Кувалда (1986)', group: 'Фильмы', url: 'https://cdn.example.org/vod/1_Under_The_Gun.m3u8', duration: -1 }).title, 'Кувалда (1986)');
+  assert.strictEqual(Vod.seriesOf({ name: 'Иисус из Назарета (1977)', group: 'Фильмы', url: 'https://cdn.example.org/vod/Iisus_iz_Nazareta_1_1977.m3u8', duration: -1 }).title, 'Иисус из Назарета (1977)');
+  assert.strictEqual(Vod.seriesOf({ name: 'Екатерина Великая', group: 'Фильмы', url: 'https://cdn.example.org/vod/Catherine_The_Great_1995.m3u8', duration: -1 }).title, 'Екатерина Великая');
+  assert.strictEqual(Vod.seriesOf({ name: 'Первый мститель: Противостояние (2016)', group: 'Фильмы', url: 'https://cdn.example.org/vod/1_mstitel.m3u8', duration: -1 }), null);
   assert.strictEqual(Vod.seriesOf({ name: 'Такси (1998)', group: 'Фильмы', url: 'https://cdn.example.org/vod/01_Taksi_Taxi_1998.m3u8', duration: -1 }), null);
   assert.strictEqual(Vod.seriesOf({ name: 'Звёздные войны: Эпизод 4 (1977)', group: 'Фильмы', url: 'https://cdn.example.org/vod/Star_Wars_Episode_IV.m3u8', duration: -1 }), null);
   const yearRows = [];

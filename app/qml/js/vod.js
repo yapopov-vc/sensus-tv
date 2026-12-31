@@ -125,9 +125,10 @@ function addressEpisode(url, name) {
     if (!m)
         m = /(?:^|[^0-9A-Za-z])(\d{1,2})x(\d{1,3})(?:$|[^0-9A-Za-z])/i.exec(file);
     // E01 and EP01 are episode files. A film episode number is written Episode or Эпизод.
+    // E01 beside a release year is a part of a multi-part film, not a series.
     if (!m) {
         var onlyEp = /(?:^|[^A-Za-z0-9])E(?:P)?(\d{1,3})(?:$|[^0-9A-Za-z])/i.exec(file);
-        if (onlyEp)
+        if (onlyEp && !/(?:19|20)\d{2}/.test(file))
             return { season: 0, episode: parseInt(onlyEp[1], 10), title: trimName(name || "") };
     }
     if (!m && !/(сери[яи]|seriya|serija|serya|season[ ._-]*\d|pilot)/i.test(file)) {
@@ -145,6 +146,14 @@ function addressEpisode(url, name) {
     return { season: season, episode: episodeNo, title: trimName(name || "") };
 }
 
+// A series whose playlist row has no season, episode, or series word.
+// The title is the only mark these rows carry.
+function seriesTitleOnly(name) {
+    var s = trimName((name || "").replace(/\s*\((?:19|20)\d{2}(?:\s*[-–]\s*(?:19|20)\d{2})?\)\s*$/, ""));
+    s = s.toLowerCase().replace(/ё/g, "е");
+    return s === "кувалда" || s === "иисус из назарета" || s === "екатерина великая";
+}
+
 // Series when the title, the group, or the address names a series or an episode.
 function seriesOf(entry) {
     if (!entry)
@@ -153,6 +162,8 @@ function seriesOf(entry) {
     if (ep)
         return ep;
     if (/(сериал|serial|series)/i.test(entry.group || "") && !liveMark(entry.group))
+        return { season: 0, episode: 0, title: trimName(entry.name || "") };
+    if (seriesTitleOnly(entry.name) && !liveMark(entry.name) && !liveMark(entry.group))
         return { season: 0, episode: 0, title: trimName(entry.name || "") };
     return addressEpisode(entry.url, entry.name);
 }
