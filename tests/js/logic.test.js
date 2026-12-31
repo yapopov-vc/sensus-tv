@@ -86,7 +86,9 @@ test('m3u: a positive duration is kept, and a film is not a channel', () => {
   assert.strictEqual(Vod.seriesOf({ name: 'Крутой Уокер (1993)', group: 'Фильмы', url: 'https://cdn.example.org/vod/01_Badge_of_Honor.m3u8', duration: -1 }).title, 'Крутой Уокер (1993)');
   assert.strictEqual(Vod.seriesOf({ name: 'Поднятие уровня в одиночку (2024)', group: 'Movies', url: 'https://cdn.example.org/movie/Ken_01_BDRip.m3u8', duration: -1 }).title, 'Поднятие уровня в одиночку (2024)');
   assert.strictEqual(Vod.seriesOf({ name: 'Банши (2013)', group: 'Фильмы', url: 'https://cdn.example.org/vod/1x01_Pilot.m3u8', duration: -1 }).episode, 1);
+  assert.strictEqual(Vod.seriesOf({ name: 'Братья по оружию (2001)', group: 'Фильмы', url: 'https://cdn.example.org/vod/Band_of_Brothers_E01.m3u8', duration: -1 }).episode, 1);
   assert.strictEqual(Vod.seriesOf({ name: 'Такси (1998)', group: 'Фильмы', url: 'https://cdn.example.org/vod/01_Taksi_Taxi_1998.m3u8', duration: -1 }), null);
+  assert.strictEqual(Vod.seriesOf({ name: 'Звёздные войны: Эпизод 4 (1977)', group: 'Фильмы', url: 'https://cdn.example.org/vod/Star_Wars_Episode_IV.m3u8', duration: -1 }), null);
   const yearRows = [];
   for (let i = 0; i < 8; i++)
     yearRows.push({ name: 'Фильм ' + i + ' (200' + i + ')', group: 'Зал', url: 'https://cdn.example.org/play/' + i + '.m3u8', duration: -1 });

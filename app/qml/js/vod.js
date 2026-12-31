@@ -124,6 +124,12 @@ function addressEpisode(url, name) {
     }
     if (!m)
         m = /(?:^|[^0-9A-Za-z])(\d{1,2})x(\d{1,3})(?:$|[^0-9A-Za-z])/i.exec(file);
+    // E01 and EP01 are episode files. A film episode number is written Episode or Эпизод.
+    if (!m) {
+        var onlyEp = /(?:^|[^A-Za-z0-9])E(?:P)?(\d{1,3})(?:$|[^0-9A-Za-z])/i.exec(file);
+        if (onlyEp)
+            return { season: 0, episode: parseInt(onlyEp[1], 10), title: trimName(name || "") };
+    }
     if (!m && !/(сери[яи]|seriya|serija|serya|season[ ._-]*\d|pilot)/i.test(file)) {
         // 01_Badge and Ken_01_BDRip are episode files. A year in the file name is a film.
         if (/[._-]0\d[._-]/.test(file) && !/^0\d[._-]/.test(file))
