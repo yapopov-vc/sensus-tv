@@ -242,10 +242,14 @@ static void fetch_replies(void)
     wu[k] = 0; we[e] = 0;
     if (text) {
       wt = (wchar_t *)ihu_alloc(((size_t)n + 1) * sizeof(wchar_t));
-      if (wt) { m = utf8((const char *)text, (int)n, wt); if (m < 0) { for (u32 i = 0; i < n; i++) wt[i] = text[i]; m = (int)n; } }
+      if (wt) {
+        m = utf8((const char *)text, (int)n, wt);
+        /* Binary is not a playlist or a guide. Widening it has restarted the unit. */
+        if (m < 0) { ihu_free(wt); wt = 0; m = 0; status = 0; str_copy(err, sizeof err, "ответ не текст"); e = utf8(err, (int)strlen(err), we); if (e < 0) e = 0; we[e] = 0; }
+      }
       os_free(text);
     }
-    reply(id, !text && status >= 200 && status <= 299 ? 0 : (text && status >= 200 && status <= 299 ? 200 : status), wu, wt, m, e ? we : 0);
+    reply(id, !wt && status >= 200 && status <= 299 ? 0 : (wt && status >= 200 && status <= 299 ? 200 : status), wu, wt, m, e ? we : 0);
     if (wt) ihu_free(wt);
   }
 }

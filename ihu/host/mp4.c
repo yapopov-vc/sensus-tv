@@ -90,7 +90,8 @@ static int range_once(http *h, const server *s, const char *path, u32 at, u8 *ou
 static int range(http *h, const server *s, const char *path, u32 at, u8 *out, u32 n, const volatile int *stop)
 {
   int tries;
-  for (tries = 0; tries < 3 && !stopped_now(stop); tries++) {
+  for (tries = 0; tries < 5 && !stopped_now(stop); tries++) {
+    if (tries) Sleep(250);
     if (range_once(h, s, path, at, out, n, stop)) return 1;
     http_close(h);
     have_where = 0;
@@ -126,7 +127,7 @@ static u8 *slurp(http *h, const server *s, const char *path, u32 at, u32 n, cons
   /* A film index can be several megabytes. Read it in pieces so a dropped range can be asked again. */
   while (got < n && !stopped_now(stop)) {
     u32 chunk = n - got;
-    if (chunk > 256u * 1024) chunk = 256u * 1024;
+    if (chunk > 1024u * 1024) chunk = 1024u * 1024;
     if (!range(h, s, path, at + got, p + got, chunk, stop)) { os_free(p); return 0; }
     got += chunk;
   }

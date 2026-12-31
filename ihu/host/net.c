@@ -37,6 +37,55 @@ static int split(const char *url, server *s, char *path, int cap)
   return 1;
 }
 
+/* Read a page request. A gzip body is refused on the first bytes: the imported guide answered as
+ * gzip and the check never finished before the unit restarted. */
+static u8 *fetch_text(http *h, const server *s, const char *path, u32 *n, int *status, char *err, int err_cap)
+{
+  server at = *s;
+  char here[URL_MOST];
+  u32 cap = 32768;
+  int code, r;
+  u8 *p;
+  str_copy(here, sizeof here, path);
+  code = http_follow(h, &at, here, sizeof here, "");
+  *n = 0;
+  if (status) *status = code;
+  if (code < 200 || code > 299) {
+    if (code >= 0) fmt(err, err_cap, "The server returned an error (%d).", code);
+    else str_copy(err, err_cap, http_error(h));
+    return 0;
+  }
+  p = os_alloc(cap);
+  if (!p) { str_copy(err, err_cap, "нет памяти"); return 0; }
+  while ((r = http_read(h, p + *n, cap - *n - 1, 15000)) != 0) {
+    if (r == -2) continue;
+    if (r < 0) { http_close(h); os_free(p); str_copy(err, err_cap, http_error(h)); return 0; }
+    *n += (u32)r;
+    if (*n >= 2 && p[0] == 0x1f && p[1] == 0x8b) {
+      http_close(h);
+      os_free(p);
+      *n = 0;
+      if (status) *status = 0;
+      str_copy(err, err_cap, "сжатая программа передач не открывается");
+      return 0;
+    }
+    if (cap - *n > 1) continue;
+    if (cap >= FETCH_MOST) { http_close(h); os_free(p); str_copy(err, err_cap, "ответ слишком большой"); return 0; }
+    {
+      u8 *q = os_alloc(cap * 2);
+      if (!q) { http_close(h); os_free(p); str_copy(err, err_cap, "нет памяти"); return 0; }
+      memcpy(q, p, *n);
+      os_free(p);
+      p = q;
+      cap *= 2;
+    }
+  }
+  http_done(h);
+  if (!*n) { os_free(p); str_copy(err, err_cap, "The server answered, and the body did not come."); return 0; }
+  p[*n] = 0;
+  return p;
+}
+
 static void fetch_job(void *arg)
 {
   job *j = arg;
@@ -46,8 +95,7 @@ static void fetch_job(void *arg)
   if (!h) { str_copy(j->err, sizeof j->err, "нет памяти"); __atomic_store_n(&j->state, 2, __ATOMIC_RELEASE); return; }
   if (!split(j->url, &s, path, sizeof path)) str_copy(j->err, sizeof j->err, "адрес не читается");
   else {
-    j->text = http_all(h, &s, "GET", path, "", 0, FETCH_MOST, &j->n, &j->status);
-    if (!j->text) str_copy(j->err, sizeof j->err, http_error(h));
+    j->text = fetch_text(h, &s, path, &j->n, &j->status, j->err, sizeof j->err);
   }
   http_close(h);
   os_free(h);

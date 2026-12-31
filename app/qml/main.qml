@@ -283,7 +283,7 @@ Item {
         if (/\.gz(\?|#|$)/i.test(epg))
             return;
         request("fetch", epg, function (r) {
-            if (r.status !== 200)
+            if (r.status !== 200 || !guideText(r.text))
                 return;
             guides[src.id] = Xmltv.parse(r.text, keepIds(p));
             rebuild();
@@ -499,12 +499,30 @@ Item {
             candidate = { entry: entry, parsed: p, text: keepText, baseUrl: baseUrl, summary: Sources.summarize(p, 0) };
             return;
         }
+        if (!guideUrl(epg)) {
+            candidate = { entry: entry, parsed: p, text: keepText, baseUrl: baseUrl, guide: null, epgUrl: "",
+                          summary: Sources.summarize(p, 0) };
+            return;
+        }
         candidate = { busy: true, entry: entry };
         request("fetch", epg, function (r) {
-            var g = r.status === 200 ? Xmltv.parse(r.text, keepIds(p)) : null;
-            candidate = { entry: entry, parsed: p, text: keepText, baseUrl: baseUrl, guide: g, epgUrl: epg,
+            var g = r.status === 200 && guideText(r.text) ? Xmltv.parse(r.text, keepIds(p)) : null;
+            candidate = { entry: entry, parsed: p, text: keepText, baseUrl: baseUrl, guide: g, epgUrl: g ? epg : "",
                           epgText: g && entry.origin !== "url" ? r.text : "", summary: Sources.summarize(p, Xmltv.channelsWithGuide(g, p.channels)) };
         });
+    }
+
+    function guideUrl(epg) {
+        return !!epg && !/\.gz(\?|#|$)/i.test(epg);
+    }
+
+    function guideText(text) {
+        if (!text || text.length > 1500000)
+            return false;
+        if (text.charCodeAt(0) === 0x1f && text.charCodeAt(1) === 0x8b)
+            return false;
+        var head = text.substring(0, 240);
+        return head.indexOf("<") >= 0 && (head.indexOf("tv") >= 0 || head.indexOf("channel") >= 0 || head.indexOf("programme") >= 0);
     }
 
     function addCandidate() {

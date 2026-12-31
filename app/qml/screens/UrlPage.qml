@@ -30,6 +30,7 @@ Rectangle {
 
     PageHeader { id: header; width: parent.width; title: "По адресу"; onBack: page.back() }
     Row {
+        z: 2
         anchors.right: parent.right
         anchors.rightMargin: Theme.pad
         y: 10

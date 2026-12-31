@@ -186,10 +186,13 @@ static char *fetch(http *h, const char *url, u32 *n, int *status)
   char *t = 0;
   set_step("плейлист");
   if (!split(url, &w)) { set_trouble("адрес потока не читается"); return 0; }
-  for (int try = 0; try < 3 && !t; try++) {
+  for (int try = 0; try < 6 && !t; try++) {
+    if (try) Sleep(300 + try * 200);
+    if (stop_now) break;
     t = (char *)http_all(h, &w.s, "GET", w.path, "", 0, PLAYLIST_MOST, n, status);
     last_http = status ? *status : 0;
     if (!t && status && *status == 200) LOG("[player] the playlist answered 200 and the body did not come");
+    if (!t) { http_close(h); LOG("[player] the playlist did not come, try %d", try + 1); }
   }
   if (!t) set_trouble(http_error(h));
   else playlist_ok = 1;
@@ -370,6 +373,9 @@ static void session(int seq, const char *url)
   u32 n = 0, next = 0, quiet = GetTickCount();
   int status = 0, started = 0, failures = 0;
   if (!h && !(h = http_new(&stop_now))) return;
+  /* A new channel must not reuse the previous channel's connection. After Prev/Next that socket
+   * answered the segment request and then sent no body, so the picture never started. */
+  http_close(h);
   session_seq = seq;
   player_state = PLAYER_LOADING;
   set_trouble("");
@@ -420,7 +426,12 @@ static void session(int seq, const char *url)
       if ((int)(m.s[i].seq - next) < 0) continue;
       if (m.s[i].discontinuity && segments_read) { LOG("[player] a break in the stream"); end(); begin(); }
       resolve(media_url, text + m.s[i].at, seg_url, sizeof seg_url);
-      if (!read_segment(h, seg_url, seq)) { failures++; break; }
+      if (!read_segment(h, seg_url, seq)) {
+        if (stopped(seq)) break;
+        http_close(h);
+        LOG("[player] the segment did not come, asking again");
+        if (!read_segment(h, seg_url, seq)) { failures++; break; }
+      }
       next = m.s[i].seq + 1; got = 1; failures = 0; quiet = GetTickCount();
       mark_playing();
       if (segments_read == 1 || segments_read % 50 == 0) LOG("[player] %u segments, %u kB; AAC frames broken %u", segments_read, bytes_read >> 10, aac_bad);
@@ -516,7 +527,20 @@ int player_can_seek(void) { return mp4_can_seek(); }
 void player_watch(void)
 {
   u32 out = 0, copied = 0, plain = 0;
-  if (!film_session || paused) return;
+  static u32 live_out, live_mark, live_clock;
+  if (paused) return;
+  /* Sound kept playing while the picture stood still. If the decoder stops handing pictures
+   * out and the sound clock has moved on, start the decoder again at the next key picture. */
+  if (!film_session) {
+    if (!picture_on || !video_on || player_state != PLAYER_PLAYING) { live_mark = 0; return; }
+    video_picture_stats(&out, &copied, &plain);
+    if (!live_mark || out != live_out) { live_out = out; live_mark = GetTickCount(); live_clock = player_clock(); return; }
+    if (player_clock() < live_clock + 1500 || GetTickCount() - live_mark < 4000) return;
+    LOG("[player] the picture stopped while the sound went on");
+    video_restart();
+    live_mark = GetTickCount();
+    return;
+  }
   if (player_state != PLAYER_LOADING && player_state != PLAYER_PLAYING) return;
   if (mp4_seek_failed())
     set_trouble("переход не удался");
@@ -539,7 +563,7 @@ void player_watch(void)
     if (player_state == PLAYER_LOADING && out) mark_playing();
     return;
   }
-  if (GetTickCount() - film_mark < 20000) return;
+  if (GetTickCount() - film_mark < 40000) return;
   LOG("[player] the film gave no picture and no sound");
   set_trouble("этот файл сейчас не играет");
   player_state = PLAYER_ERROR;
