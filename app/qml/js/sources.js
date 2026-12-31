@@ -243,7 +243,7 @@ function summarize(parsed, guideCount) {
     for (var i = 0; i < parsed.channels.length; i++) {
         var c = parsed.channels[i];
         if (Vod.isFilm(c)) {
-            if (Vod.episode(c.name)) series++;
+            if (Vod.seriesOf(c)) series++;
             else films++;
             if (Vod.fileFilm(c.url)) files++;
         } else {

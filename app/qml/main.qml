@@ -358,7 +358,7 @@ Item {
             for (var fi = 0; fi < films.length; fi++) {
                 if (films[fi].sourceId !== s.id)
                     continue;
-                if (Vod.episode(films[fi].name))
+                if (Vod.seriesOf(films[fi]))
                     series++;
                 else
                     f++;
@@ -706,7 +706,7 @@ Item {
     }
 
     function filmTab(film) {
-        return film && Vod.episode(film.name) ? 2 : 1;
+        return film && Vod.seriesOf(film) ? 2 : 1;
     }
 
     function watchFilm(film) {

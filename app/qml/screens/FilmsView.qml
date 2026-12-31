@@ -33,14 +33,14 @@ Item {
             card = null;
             return;
         }
-        var series = !!Vod.episode(playingFilm.name);
+        var series = !!Vod.seriesOf(playingFilm);
         if ((mode === "series") !== series)
             return;
         card = playingFilm;
         if (series && !openSeries) {
             var list = rows;
             for (var i = 0; i < list.length; i++) {
-                if (list[i].kind === "series" && list[i].title === Vod.episode(playingFilm.name).title)
+                if (list[i].kind === "series" && list[i].title === Vod.seriesOf(playingFilm).title)
                     openSeries = list[i];
             }
         }

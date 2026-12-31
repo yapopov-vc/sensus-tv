@@ -7,13 +7,47 @@ function fileFilm(url) {
     return /\.(mp4|m4v|mov)(\?|#|$)/i.test(url || "");
 }
 
-// A positive duration, or a film file address. Doubt stays a channel.
+function liveMark(text) {
+    return /(канал|channel|live|24\s*[\/x_.-]\s*7|эфир)/i.test(text || "");
+}
+
+function liveAddress(url) {
+    var path = (url || "").split("?")[0].split("#")[0].toLowerCase();
+    if (/\/live(\/|$)/.test(path) || /\/livestream(\/|$)/.test(path))
+        return true;
+    return /_live(\.|\/|$)/.test(path);
+}
+
+// A group that names on-demand films or series. A cinema channel group stays live:
+// "Киноканалы" and "Кинозалы" are not this mark. "KINO ZAL" is.
+function vodGroup(group) {
+    var g = group || "";
+    if (liveMark(g))
+        return false;
+    if (/(фильмы|фильм|films|movies|vod|сериалы|сериал|series|serials)/i.test(g))
+        return true;
+    return /(kino|кино)[ _-]?zal([^a-zа-яё]|$)/i.test(g);
+}
+
+function vodAddress(url) {
+    var path = (url || "").split("?")[0].split("#")[0].toLowerCase();
+    if (fileFilm(url))
+        return true;
+    return /\/(hls-vod|vod|movie|movies|films|series|serials)\//.test(path);
+}
+
+// On-demand film or series. A live channel, including a live cinema channel, stays a channel.
+// Doubt stays a channel.
 function isFilm(entry) {
     if (!entry)
         return false;
-    if (entry.duration > 0)
+    if (liveMark(entry.group) || liveMark(entry.name))
+        return false;
+    if (entry.duration > 0 || fileFilm(entry.url))
         return true;
-    return fileFilm(entry.url);
+    if (vodGroup(entry.group) || vodAddress(entry.url))
+        return !liveAddress(entry.url);
+    return false;
 }
 
 function seriesTitle(name, marker) {
@@ -27,6 +61,9 @@ function seriesTitle(name, marker) {
 
 function episode(name) {
     var s = name || "";
+    // A channel name such as 2x2 is not an episode.
+    if (/^\s*\d{1,2}\s*x\s*\d{1,2}(\s*(hd|sd|fhd))?\s*$/i.test(s))
+        return null;
     var m = /(?:^|[\s._-])S(\d{1,2})E(\d{1,3})(?:$|[\s._-])/i.exec(s);
     if (m)
         return { season: parseInt(m[1], 10), episode: parseInt(m[2], 10), title: seriesTitle(s, m[0]) };
@@ -37,10 +74,49 @@ function episode(name) {
     var season = m ? parseInt(m[1], 10) : 0;
     var namedSeason = !!m;
     var seasonMark = m ? m[0] : "";
-    m = /(?:серия|episode)\s*(\d{1,3})/i.exec(s);
+    m = /(?:серия|серії|серія|episode)\s*(\d{1,3})/i.exec(s);
     if (m || namedSeason)
         return { season: season, episode: m ? parseInt(m[1], 10) : 0, title: seriesTitle(s, seasonMark || (m ? m[0] : "")) };
+    if (/(сериал|serial|series)/i.test(s) && !liveMark(s))
+        return { season: 0, episode: 0, title: trimName(s) };
     return null;
+}
+
+function addressEpisode(url, name) {
+    var path = (url || "").split("?")[0].split("#")[0];
+    var file = path.substring(path.lastIndexOf("/") + 1);
+    var m = /(?:^|[^A-Za-z0-9])S(\d{1,2})[ ._-]?E(\d{1,3})(?:$|[^A-Za-z0-9])/i.exec(file);
+    if (!m)
+        m = /season[ ._-]*(\d{1,2}).{0,16}episode[ ._-]*(\d{1,3})/i.exec(file);
+    if (!m)
+        m = /(?:^|[^0-9])(\d{1,2})[ ._-]*sezon[ ._-]*(\d{1,3})[ ._-]*seri/i.exec(file);
+    var season = 0, episodeNo = 0;
+    if (m && /season/i.test(m[0])) {
+        season = parseInt(m[1], 10);
+        episodeNo = parseInt(m[2], 10);
+    } else if (m) {
+        season = parseInt(m[1], 10);
+        episodeNo = parseInt(m[2], 10);
+    }
+    if (!m && !/(сери[яи]|seriya|season[ ._-]*\d)/i.test(file))
+        return null;
+    if (m) {
+        season = parseInt(m[1], 10);
+        episodeNo = parseInt(m[2], 10);
+    }
+    return { season: season, episode: episodeNo, title: trimName(name || "") };
+}
+
+// Series when the title, the group, or the address names a series or an episode.
+function seriesOf(entry) {
+    if (!entry)
+        return null;
+    var ep = episode(entry.name);
+    if (ep)
+        return ep;
+    if (/(сериал|serial|series)/i.test(entry.group || "") && !liveMark(entry.group))
+        return { season: 0, episode: 0, title: trimName(entry.name || "") };
+    return addressEpisode(entry.url, entry.name);
 }
 
 function trimName(s) {
@@ -91,7 +167,7 @@ function library(films) {
     var series = {}, order = [], out = [];
     for (var i = 0; i < films.length; i++) {
         var f = films[i];
-        var ep = episode(f.name);
+        var ep = seriesOf(f);
         if (!ep) {
             out.push({ kind: "film", film: f, title: f.name, detail: durationText(f.duration), group: f.group || f.sourceName || "" });
             continue;
@@ -127,13 +203,13 @@ function nextEpisode(films, key) {
             current = films[i];
     if (!current)
         return null;
-    var ep = episode(current.name);
+    var ep = seriesOf(current);
     if (!ep)
         return null;
     var title = ep.title || current.group || current.name;
     var best = null;
     for (i = 0; i < films.length; i++) {
-        var other = episode(films[i].name);
+        var other = seriesOf(films[i]);
         if (!other)
             continue;
         var otherTitle = other.title || films[i].group || films[i].name;
