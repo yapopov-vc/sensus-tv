@@ -86,7 +86,7 @@ function seriesTitle(name, marker) {
 function episode(name) {
     var s = name || "";
     // A channel name such as 2x2 is not an episode.
-    if (/^\s*\d{1,2}\s*x\s*\d{1,2}(\s*(hd|sd|fhd))?\s*$/i.test(s))
+    if (/^\s*\d{1,2}\s*x\s*\d{1,2}(\s*\([^)]*\))?(\s*(hd|sd|fhd))?\s*$/i.test(s))
         return null;
     var m = /(?:^|[\s._-])S(\d{1,2})E(\d{1,3})(?:$|[\s._-])/i.exec(s);
     if (m)
@@ -153,6 +153,9 @@ function seriesOf(entry) {
     var ep = episode(entry.name);
     if (ep)
         return ep;
+    // 2x2 and 2x2 (576p) are channel names. The address 2x2.m3u8 is not an episode.
+    if (/^\s*\d{1,2}\s*x\s*\d{1,2}(\s*\([^)]*\))?(\s*(hd|sd|fhd))?\s*$/i.test(entry.name || ""))
+        return null;
     if (/(сериал|serial|series)/i.test(entry.group || "") && !liveMark(entry.group))
         return { season: 0, episode: 0, title: trimName(entry.name || "") };
     return addressEpisode(entry.url, entry.name);

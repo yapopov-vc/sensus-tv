@@ -380,6 +380,13 @@ u8 *http_all(http *h, const server *s, const char *method, const char *path, con
   int r, code;
   str_copy(here, sizeof here, path);
   code = method[0] == 'G' && !body ? http_follow(h, &at, here, sizeof here, headers) : http_ask(h, s, method, path, headers, body);
+  /* Leave the caller the address that answered, so a later relative line is not resolved against the redirect. */
+  if (code >= 0 && method[0] == 'G' && !body) {
+    server *out_s = (server *)s;
+    char *out_path = (char *)path;
+    *out_s = at;
+    str_copy(out_path, (int)sizeof here, here);
+  }
   *n = 0;
   if (status) *status = code;
   if (code < 0) return 0;

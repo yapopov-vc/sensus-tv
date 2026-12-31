@@ -283,7 +283,7 @@ Item {
         if (/\.gz(\?|#|$)/i.test(epg))
             return;
         request("fetch", epg, function (r) {
-            if (r.status !== 200 || !guideText(r.text))
+            if (r.status !== 200 || /\.gz(\?|#|$)/i.test(r.url || "") || !guideText(r.text))
                 return;
             guides[src.id] = Xmltv.parse(r.text, keepIds(p));
             rebuild();
@@ -507,7 +507,7 @@ Item {
         }
         candidate = { busy: true, entry: entry };
         request("fetch", epg, function (r) {
-            var g = r.status === 200 && guideText(r.text) ? Xmltv.parse(r.text, keepIds(p)) : null;
+            var g = r.status === 200 && !/\.gz(\?|#|$)/i.test(r.url || "") && guideText(r.text) ? Xmltv.parse(r.text, keepIds(p)) : null;
             candidate = { entry: entry, parsed: p, text: keepText, baseUrl: baseUrl, guide: g, epgUrl: g ? epg : "",
                           epgText: g && entry.origin !== "url" ? r.text : "", summary: Sources.summarize(p, Xmltv.channelsWithGuide(g, p.channels)) };
         });
@@ -663,6 +663,9 @@ Item {
                     video.play(ch.url);
                 return;
             }
+            // The unit used to answer with the address before the redirect. Relative variants then missed the stream.
+            if (r.url)
+                ch = { name: ch.name, url: r.url, film: ch.film, key: ch.key, group: ch.group };
             if (r.status === 200 && Hls.isMaster(r.text)) {
                 var v = Hls.chooseForFrame(Hls.variants(r.text, r.url || ch.url), frameWidth, frameHeight);
                 if (!v) {

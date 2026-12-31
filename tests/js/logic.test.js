@@ -77,12 +77,15 @@ test('m3u: a positive duration is kept, and a film is not a channel', () => {
   assert.strictEqual(Vod.episode('Выпуск 4'), null);
   assert.strictEqual(Vod.episode('2x2'), null);
   assert.strictEqual(Vod.episode('2x2 HD'), null);
+  assert.strictEqual(Vod.episode('2x2 (576p)'), null);
   assert.strictEqual(Vod.isFilm({ name: 'Вечерний фильм', group: 'Киноканалы', url: 'https://live.example.org/kino.m3u8', duration: -1 }), false);
   assert.strictEqual(Vod.isFilm({ name: 'SerialTV', group: 'Кинозалы', url: 'https://live.example.org/serialtv_live.m3u8', duration: -1 }), false);
   assert.strictEqual(Vod.isFilm({ name: '007: СПЕКТР (2015)', group: 'Фильмы', url: 'https://cdn.example.org/hls-vod/film/index.m3u8', duration: -1 }), true);
   assert.strictEqual(Vod.seriesOf({ name: 'Симпсоны (1989)', group: 'Фильмы', url: 'https://cdn.example.org/vod/S1_E1_Simpsons.m3u8', duration: -1 }).title, 'Симпсоны (1989)');
   assert.strictEqual(Vod.seriesOf({ name: 'Настоящий детектив (2014)', group: 'Movies', url: 'https://cdn.example.org/movie/01_seriya.m3u8', duration: -1 }).episode, 0);
   assert.strictEqual(Vod.isFilm({ name: '2x2', group: "CHILDREN'S", url: 'https://live.example.org/2x2.m3u8', duration: -1 }), false);
+  assert.strictEqual(Vod.isFilm({ name: '2x2 (576p)', group: "CHILDREN'S", url: 'https://live.example.org/2x2.m3u8', duration: -1 }), false);
+  assert.strictEqual(Vod.seriesOf({ name: '2x2 (576p)', group: "CHILDREN'S", url: 'https://live.example.org/2x2.m3u8', duration: -1 }), null);
   assert.strictEqual(Vod.seriesOf({ name: 'Крутой Уокер (1993)', group: 'Фильмы', url: 'https://cdn.example.org/vod/01_Badge_of_Honor.m3u8', duration: -1 }).title, 'Крутой Уокер (1993)');
   assert.strictEqual(Vod.seriesOf({ name: 'Поднятие уровня в одиночку (2024)', group: 'Movies', url: 'https://cdn.example.org/movie/Ken_01_BDRip.m3u8', duration: -1 }).title, 'Поднятие уровня в одиночку (2024)');
   assert.strictEqual(Vod.seriesOf({ name: 'Банши (2013)', group: 'Фильмы', url: 'https://cdn.example.org/vod/1x01_Pilot.m3u8', duration: -1 }).episode, 1);

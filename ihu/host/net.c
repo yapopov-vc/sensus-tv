@@ -9,7 +9,7 @@
 #include "net.h"
 #include "bearssl.h"
 
-enum { JOBS = 8, URL_MOST = 1024, FETCH_MOST = 4 * 1024 * 1024 };
+enum { JOBS = 8, URL_MOST = 1024, PAGE_MOST = 768 * 1024 };
 
 typedef struct {
   volatile int state;                                  /* 0 free, 1 at work, 2 done */
@@ -36,10 +36,20 @@ static int split(const char *url, server *s, char *path, int cap)
   if (*end == '?') fmt(path, cap, "/%s", end); else str_copy(path, cap, *end ? end : "/");
   return 1;
 }
+static void where_url(const server *s, const char *path, char *out, int cap)
+{
+  int n = fmt(out, cap, "%s://%s", s->tls ? "https" : "http", s->host);
+  if (s->port != (s->tls ? 443 : 80) && n > 0 && n < cap)
+    n += fmt(out + n, cap - n, ":%d", s->port);
+  if (n < 0 || n >= cap) { if (cap) out[0] = 0; return; }
+  if (!path[0]) str_copy(out + n, cap - n, "/");
+  else if (path[0] != '/') { out[n++] = '/'; str_copy(out + n, cap - n, path); }
+  else str_copy(out + n, cap - n, path);
+}
 
 /* Read a page request. A gzip body is refused on the first bytes: the imported guide answered as
  * gzip and the check never finished before the unit restarted. */
-static u8 *fetch_text(http *h, const server *s, const char *path, u32 *n, int *status, char *err, int err_cap)
+static u8 *fetch_text(http *h, const server *s, const char *path, u32 *n, int *status, char *err, int err_cap, char *final_url, int final_cap)
 {
   server at = *s;
   char here[URL_MOST];
@@ -48,6 +58,7 @@ static u8 *fetch_text(http *h, const server *s, const char *path, u32 *n, int *s
   u8 *p;
   str_copy(here, sizeof here, path);
   code = http_follow(h, &at, here, sizeof here, "");
+  if (final_url && final_cap) where_url(&at, here, final_url, final_cap);
   *n = 0;
   if (status) *status = code;
   if (code < 200 || code > 299) {
@@ -70,14 +81,16 @@ static u8 *fetch_text(http *h, const server *s, const char *path, u32 *n, int *s
       return 0;
     }
     if (cap - *n > 1) continue;
-    if (cap >= FETCH_MOST) { http_close(h); os_free(p); str_copy(err, err_cap, "ответ слишком большой"); return 0; }
+    if (*n + 1 >= PAGE_MOST || cap >= PAGE_MOST) { http_close(h); os_free(p); *n = 0; str_copy(err, err_cap, "ответ слишком большой"); return 0; }
     {
-      u8 *q = os_alloc(cap * 2);
+      u32 next = cap * 2;
+      if (next > PAGE_MOST) next = PAGE_MOST;
+      u8 *q = os_alloc(next);
       if (!q) { http_close(h); os_free(p); str_copy(err, err_cap, "нет памяти"); return 0; }
       memcpy(q, p, *n);
       os_free(p);
       p = q;
-      cap *= 2;
+      cap = next;
     }
   }
   http_done(h);
@@ -95,7 +108,7 @@ static void fetch_job(void *arg)
   if (!h) { str_copy(j->err, sizeof j->err, "нет памяти"); __atomic_store_n(&j->state, 2, __ATOMIC_RELEASE); return; }
   if (!split(j->url, &s, path, sizeof path)) str_copy(j->err, sizeof j->err, "адрес не читается");
   else {
-    j->text = fetch_text(h, &s, path, &j->n, &j->status, j->err, sizeof j->err);
+    j->text = fetch_text(h, &s, path, &j->n, &j->status, j->err, sizeof j->err, j->url, sizeof j->url);
   }
   http_close(h);
   os_free(h);

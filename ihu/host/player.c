@@ -36,7 +36,7 @@ static int seek_key;                                   /* the queue filled: wait
 static u32 seek_gate;                                  /* drop pictures that still belong to the place before a seek */
 static int frame_w = 748, frame_h = 421;
 static int chosen_w, chosen_h, chosen_bw;
-static u32 segment_ms, shown_window, shown_rate, shown_tick;
+static u32 segment_ms, shown_window, shown_rate, shown_tick, shown_total;
 static int decoder_w, decoder_h;
 static int film_session;
 static u32 film_mark;
@@ -65,6 +65,17 @@ static int split(const char *url, where *w)
   if (!server_parse(&w->s, origin)) return 0;
   if (*end == '?') fmt(w->path, sizeof w->path, "/%s", end); else str_copy(w->path, sizeof w->path, *end ? end : "/");
   return 1;
+}
+/* The address that answered, after redirects. Relative playlist lines are resolved against this. */
+static void where_url(const where *w, char *out, int cap)
+{
+  int n = fmt(out, cap, "%s://%s", w->s.tls ? "https" : "http", w->s.host);
+  if (w->s.port != (w->s.tls ? 443 : 80) && n > 0 && n < cap)
+    n += fmt(out + n, cap - n, ":%d", w->s.port);
+  if (n < 0 || n >= cap) { if (cap) out[0] = 0; return; }
+  if (!w->path[0]) str_copy(out + n, cap - n, "/");
+  else if (w->path[0] != '/') { out[n++] = '/'; str_copy(out + n, cap - n, w->path); }
+  else str_copy(out + n, cap - n, w->path);
 }
 static void resolve(const char *base, const char *ref, char *out, int cap)       /* a playlist's line against the playlist's address */
 {
@@ -180,17 +191,22 @@ static void read_media(char *text, media_list *m)      /* the segments' addresse
   }
 }
 
-static char *fetch(http *h, const char *url, u32 *n, int *status)
+static char *fetch(http *h, char *url, int url_cap, u32 *n, int *status)
 {
   where w;
   char *t = 0;
   set_step("плейлист");
   if (!split(url, &w)) { set_trouble("адрес потока не читается"); return 0; }
   for (int try = 0; try < 6 && !t; try++) {
+    where got = w;
     if (try) Sleep(300 + try * 200);
     if (stop_now) break;
-    t = (char *)http_all(h, &w.s, "GET", w.path, "", 0, PLAYLIST_MOST, n, status);
+    t = (char *)http_all(h, &got.s, "GET", got.path, "", 0, PLAYLIST_MOST, n, status);
     last_http = status ? *status : 0;
+    if (t) {
+      w = got;
+      where_url(&w, url, url_cap);
+    }
     if (!t && status && *status == 200) LOG("[player] the playlist answered 200 and the body did not come");
     if (!t) { http_close(h); LOG("[player] the playlist did not come, try %d", try + 1); }
   }
@@ -315,7 +331,7 @@ static void begin(void)
   seek_gate = 0;
   video_copy_clear();
   picture_upload_clear();
-  segment_ms = shown_window = shown_rate = 0;
+  segment_ms = shown_window = shown_rate = shown_total = 0;
   shown_tick = GetTickCount();
   decoder_w = decoder_h = 0;
   chosen_w = chosen_h = chosen_bw = 0;
@@ -368,18 +384,19 @@ static int read_segment(http *h, const char *url, int seq)
 static void session(int seq, const char *url)
 {
   static http *h;
-  static char media_url[URL_MOST], seg_url[URL_MOST];
+  static char media_url[URL_MOST], seg_url[URL_MOST], open_url[URL_MOST];
   static media_list m;
   u32 n = 0, next = 0, quiet = GetTickCount();
   int status = 0, started = 0, failures = 0;
   if (!h && !(h = http_new(&stop_now))) return;
-  /* A new channel must not reuse the previous channel's connection. After Prev/Next that socket
-   * answered the segment request and then sent no body, so the picture never started. */
+  /* A new channel, including Prev/Next, starts on a fresh connection and must reach the player. */
   http_close(h);
   session_seq = seq;
   player_state = PLAYER_LOADING;
   set_trouble("");
   begin();
+  str_copy(open_url, sizeof open_url, url);
+  url = open_url;
   if (mp4_is_url(url)) {
     where w;
     set_step("фильм");
@@ -402,18 +419,20 @@ static void session(int seq, const char *url)
     end();
     return;
   }
-  char *text = fetch(h, url, &n, &status);
+  char *text = fetch(h, open_url, sizeof open_url, &n, &status);
   if (!text) { player_state = PLAYER_ERROR; LOG("[player] the playlist does not come: %d", status); return; }
   if (str_find(text, "#EXT-X-STREAM-INF") >= 0) {
-    if (!choose(text, url, media_url, sizeof media_url)) { os_free(text); set_trouble("нет потока H.264, который декодер открывает"); player_state = PLAYER_ERROR; return; }
+    if (!choose(text, open_url, media_url, sizeof media_url)) { os_free(text); set_trouble("нет потока H.264, который декодер открывает"); player_state = PLAYER_ERROR; return; }
     os_free(text);
     text = 0;
-  } else str_copy(media_url, sizeof media_url, url);
+  } else str_copy(media_url, sizeof media_url, open_url);
   while (!stopped(seq)) {
     while (paused && !stopped(seq)) { player_state = PLAYER_PAUSED; Sleep(40); }
     if (player_state == PLAYER_PAUSED && !paused) player_state = PLAYER_PLAYING;
-    if (!text) text = fetch(h, media_url, &n, &status);
+    if (!text) text = fetch(h, media_url, sizeof media_url, &n, &status);
     if (!text) {
+      /* A live playlist that stops answering ends the picture. Close the connection and ask again. */
+      http_close(h);
       if (++failures >= 3) player_state = PLAYER_ERROR;
       for (int i = 0; i < 20 && !stopped(seq); i++) Sleep(100);
       continue;
@@ -439,6 +458,12 @@ static void session(int seq, const char *url)
     os_free(text);
     text = 0;
     if (m.ended && !got) { LOG("[player] the stream has ended"); player_state = PLAYER_IDLE; break; }
+    /* A live playlist that answers with no new segment can be a kept connection that stopped refreshing.
+     * Close it so the next ask is a new request. The picture queue holds only about two seconds. */
+    if (!got && !m.ended) {
+      LOG("[player] the live playlist brought no new segment");
+      http_close(h);
+    }
     if (failures >= 3 || GetTickCount() - quiet > 4 * m.target_ms + 10000) { player_state = PLAYER_ERROR; if (!trouble[0]) set_trouble("поток прервался"); }
     /* A live playlist is asked again soon. Waiting half the target duration used to be 4 s on Россия К,
      * while the decoder queue and the sound ring hold only about 2.5 s, so the picture ran dry and then jumped. */
@@ -528,20 +553,31 @@ int player_can_seek(void) { return mp4_can_seek(); }
 void player_watch(void)
 {
   u32 out = 0, copied = 0, plain = 0;
-  static u32 live_copied, live_mark, live_clock;
+  static u32 live_copied, live_shown, live_mark, live_clock, live_restart;
   if (paused) return;
   /* Sound kept playing while the picture stood still. Watch the pictures that were copied
-   * for the screen. The decoder can keep handing pictures out after those copies have stopped. */
+   * for the screen, and the pictures the screen actually showed. The decoder can keep
+   * handing pictures out after those copies have stopped. A restart is given time to open
+   * again: starting it again at once left the screen on the last frame. */
   if (!film_session) {
-    if (!picture_on || !video_on || player_state != PLAYER_PLAYING) { live_mark = 0; return; }
+    if (!picture_on || !video_on || player_state != PLAYER_PLAYING) { live_mark = 0; live_restart = 0; return; }
     video_picture_stats(&out, &copied, &plain);
     (void)out;
     (void)plain;
-    if (!live_mark || copied != live_copied) { live_copied = copied; live_mark = GetTickCount(); live_clock = player_clock(); return; }
-    if (player_clock() < live_clock + 1500 || GetTickCount() - live_mark < 4000) return;
-    LOG("[player] the picture stopped while the sound went on");
+    if (!live_mark || copied != live_copied || shown_total != live_shown) {
+      live_copied = copied;
+      live_shown = shown_total;
+      live_mark = GetTickCount();
+      live_clock = player_clock();
+      return;
+    }
+    if (GetTickCount() - live_mark < 4000) return;
+    if (live_restart && GetTickCount() - live_restart < 8000) return;
+    if (player_clock() >= live_clock + 1500) LOG("[player] the picture stopped while the sound went on");
+    else LOG("[player] the picture stopped and the sound clock did not move");
     video_restart();
-    live_mark = GetTickCount();
+    live_restart = GetTickCount();
+    live_mark = live_restart;
     return;
   }
   if (player_state != PLAYER_LOADING && player_state != PLAYER_PLAYING) return;
@@ -579,6 +615,7 @@ void player_variant(int w, int h, int bw) { chosen_w = w; chosen_h = h; chosen_b
 void player_shown(void)
 {
   u32 now = GetTickCount();
+  shown_total++;
   shown_window++;
   if (now - shown_tick >= 1000) {
     shown_rate = shown_window;

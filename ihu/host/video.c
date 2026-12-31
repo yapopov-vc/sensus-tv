@@ -340,7 +340,9 @@ static int picture_shown(u32 ms)
 {
   u32 clock = player_clock();
   if ((int)(ms - clock) > 0) return 1;
-  return !copied_any || (int)(ms - copied_ms) > 0;
+  if (!copied_any || (int)(ms - copied_ms) > 0) return 1;
+  /* A time that jumped backward is a new sequence. Holding the old copied time left the screen on one frame. */
+  return (int)(copied_ms - ms) > 1000;
 }
 
 static int keep(const omx_buffer *b, u32 ms)
@@ -438,6 +440,7 @@ void video_restart(void)
   frames_want(1);
   frames_live(0);
   copied_any = 0;
+  video_copy_clear();
   SetEvent(work);
 }
 

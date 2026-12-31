@@ -95,7 +95,7 @@ function addPlaylist(state, entry) {
         url: entry.url || "",
         epgUrl: entry.epgUrl || "",
         text: copied && !entry.url ? entry.text : "",
-        epgText: entry.epgText && entry.epgText.length <= MAX_COPIED_BYTES ? entry.epgText : "",
+        epgText: entry.epgText && entry.epgText.length <= 512 * 1024 ? entry.epgText : "",
         origin: entry.origin || "url",
         fileName: entry.fileName || "",
         fileUrl: entry.fileUrl || "",
