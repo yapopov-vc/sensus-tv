@@ -5,6 +5,7 @@
 #include <QCommandLineParser>
 #include <QDir>
 #include <QGuiApplication>
+#include <QProcess>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -48,6 +49,14 @@ int main(int argc, char **argv)
             }
             std::fprintf(stderr, "%s\n", qPrintable(msg));
         });
+    }
+
+    // QtMultimedia reads one connection. The helper fetches a remote MP4 on several ranges.
+    QProcess filmReader;
+    if (options.video) {
+        filmReader.start(QStringLiteral("python3"), QStringList() << options.root + "/preview/film_proxy.py");
+        if (!filmReader.waitForStarted(2000))
+            std::fprintf(stderr, "film reader did not start\n");
     }
 
     Bridge bridge(options);

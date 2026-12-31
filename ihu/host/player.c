@@ -460,7 +460,8 @@ static DWORD player_thread(void *unused)
     if (want_seq == seen) continue;
     lock_in(&lk); seen = want_seq; str_copy(url, sizeof url, want_url); stop_now = 0; lock_out(&lk);
     if (!url[0]) { player_state = paused ? PLAYER_PAUSED : PLAYER_IDLE; continue; }
-    LOG("[player] a channel, %u characters of address", (u32)strlen(url));
+    if (mp4_is_url(url)) LOG("[player] a film, %u characters of address", (u32)strlen(url));
+    else LOG("[player] a channel, %u characters of address", (u32)strlen(url));
     session(seen, url);
     if (want_seq == seen && player_state == PLAYER_LOADING) player_state = PLAYER_ERROR;
   }
@@ -527,14 +528,16 @@ int player_can_seek(void) { return mp4_can_seek(); }
 void player_watch(void)
 {
   u32 out = 0, copied = 0, plain = 0;
-  static u32 live_out, live_mark, live_clock;
+  static u32 live_copied, live_mark, live_clock;
   if (paused) return;
-  /* Sound kept playing while the picture stood still. If the decoder stops handing pictures
-   * out and the sound clock has moved on, start the decoder again at the next key picture. */
+  /* Sound kept playing while the picture stood still. Watch the pictures that were copied
+   * for the screen. The decoder can keep handing pictures out after those copies have stopped. */
   if (!film_session) {
     if (!picture_on || !video_on || player_state != PLAYER_PLAYING) { live_mark = 0; return; }
     video_picture_stats(&out, &copied, &plain);
-    if (!live_mark || out != live_out) { live_out = out; live_mark = GetTickCount(); live_clock = player_clock(); return; }
+    (void)out;
+    (void)plain;
+    if (!live_mark || copied != live_copied) { live_copied = copied; live_mark = GetTickCount(); live_clock = player_clock(); return; }
     if (player_clock() < live_clock + 1500 || GetTickCount() - live_mark < 4000) return;
     LOG("[player] the picture stopped while the sound went on");
     video_restart();

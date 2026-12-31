@@ -344,6 +344,11 @@ int os_connect(const char *host, int port, const char *url, const volatile int *
   __atomic_add_fetch(&users, 1, __ATOMIC_ACQ_REL);
   ask_leave(url, port);
   int count = find(host, ip, stop, &e);
+  /* After the unit starts, the first name lookup can fail at once with error -2. Ask again. */
+  for (int again = 0; !count && again < 3 && !(stop && *stop); again++) {
+    Sleep(400);
+    count = find(host, ip, stop, &e);
+  }
   for (int i = 0; i < count && !(stop && *stop); i++) {
     address a = { 2, (WORD)((port & 255) << 8 | port >> 8), ip[i], { 0, 0 } };
     u32 s = n.socket(2, 1, 6), on = 1, off = 0;

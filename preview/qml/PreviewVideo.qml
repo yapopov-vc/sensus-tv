@@ -27,7 +27,12 @@ Item {
 
     function play(url) {
         player.stop();
-        player.source = url;
+        // The local reader asks Archive.org for several ranges at once. One connection
+        // left His Girl Friday on "Подключаюсь" for about a minute while its 4.8 MB index arrived.
+        if (url.indexOf(".mp4") >= 0 && (url.indexOf("https://") === 0 || url.indexOf("http://") === 0))
+            player.source = "http://127.0.0.1:8766/play?u=" + encodeURIComponent(url);
+        else
+            player.source = url;
         player.play();
     }
     function stop() {

@@ -24,6 +24,7 @@ static volatile int play_seekable;
 static volatile int seek_failed;
 static volatile int opening;
 static volatile u32 read_bytes;
+static void note_bytes(u32 n) { __atomic_add_fetch(&read_bytes, n, __ATOMIC_RELAXED); }
 static char play_why[96];
 
 void mp4_seek(u32 ms) { seek_to = ms; seek_ask = 1; seek_failed = 0; }
@@ -80,7 +81,7 @@ static int range_once(http *h, const server *s, const char *path, u32 at, u8 *ou
       waits = 0;
       if (r <= 0) { LOG("[player] mp4 read stopped at %u, %u of %u bytes", at + got, got, n); why("файл оборвался"); http_close(h); return 0; }
       got += (u32)r;
-      read_bytes += (u32)r;
+      note_bytes((u32)r);
     }
   }
   http_done(h);
@@ -117,20 +118,119 @@ static int box(http *h, const server *s, const char *path, u32 at, u32 end, char
   return *size >= 8 && at + *size <= end;
 }
 
+/* Archive.org answers one connection slowly. His Girl Friday keeps a 4.8 MB moov at the start,
+ * and the picture cannot start until that index is in. Eight ranges of that index
+ * finished in about 9 s here, where one range took about 55 s. */
+#define INDEX_PARTS 8
+typedef struct {
+  server s;
+  char path[1024];
+  u32 at, n;
+  u8 *out;
+  const volatile int *stop;
+  volatile int done, ok;
+} index_part;
+
+static int range_direct(http *h, server *s, char *path, u32 at, u8 *out, u32 n, const volatile int *stop)
+{
+  char hdr[80];
+  u32 got = 0;
+  int code = -1, tries;
+  fmt(hdr, sizeof hdr, "Range: bytes=%u-%u\r\n", at, at + n - 1);
+  for (tries = 0; tries < 5 && !stopped_now(stop); tries++) {
+    if (tries) { http_close(h); Sleep(250); }
+    code = http_follow(h, s, path, 1024, hdr);
+    if (code != 206 && !(code == 200 && at == 0)) {
+      LOG("[player] mp4 read at %u: HTTP %d", at, code);
+      http_close(h);
+      continue;
+    }
+    got = 0;
+    {
+      int waits = 0, bad = 0;
+      while (got < n && !stopped_now(stop)) {
+        int r = http_read(h, out + got, n - got, 15000);
+        if (r == -2) {
+          if (++waits >= 4) { bad = 1; break; }
+          continue;
+        }
+        waits = 0;
+        if (r <= 0) { bad = 1; break; }
+        got += (u32)r;
+        note_bytes((u32)r);
+      }
+      if (!bad && got == n) { http_done(h); return 1; }
+    }
+    http_close(h);
+  }
+  why(code < 0 ? "имя сервера не найдено" : "сервер не отдал кусок файла");
+  return 0;
+}
+
+static DWORD index_part_thread(void *arg)
+{
+  index_part *job = arg;
+  http *h = http_new(job->stop);
+  char path[1024];
+  server s = job->s;
+  str_copy(path, sizeof path, job->path);
+  job->ok = h && range_direct(h, &s, path, job->at, job->out, job->n, job->stop);
+  if (h) { http_close(h); os_free(h); }
+  job->done = 1;
+  return 0;
+}
+
+static int slurp_parts(u32 at, u32 n, u8 *p, const volatile int *stop)
+{
+  index_part part[INDEX_PARTS];
+  u32 span = (n + INDEX_PARTS - 1) / INDEX_PARTS;
+  int i, ok = 1;
+  if (!have_where || span < 32u * 1024) return 0;
+  memset(part, 0, sizeof part);
+  for (i = 0; i < INDEX_PARTS; i++) part[i].done = 1;
+  for (i = 0; i < INDEX_PARTS; i++) {
+    u32 begin = (u32)i * span;
+    if (begin >= n) { part[i].ok = 1; continue; }
+    part[i].s = where_s;
+    str_copy(part[i].path, sizeof part[i].path, where_path);
+    part[i].at = at + begin;
+    part[i].n = n - begin < span ? n - begin : span;
+    part[i].out = p + begin;
+    part[i].stop = stop;
+    part[i].done = 0;
+    if (!thread_start("mp4", index_part_thread, &part[i], 256 * 1024, 248)) {
+      part[i].done = 1;
+      ok = 0;
+      break;
+    }
+  }
+  /* Workers write into the index buffer. Wait until every started worker has finished. */
+  for (i = 0; i < INDEX_PARTS; i++) {
+    while (!part[i].done) Sleep(20);
+    if (!part[i].ok) ok = 0;
+  }
+  return ok && !stopped_now(stop);
+}
+
 static u8 *slurp(http *h, const server *s, const char *path, u32 at, u32 n, const volatile int *stop)
 {
   u8 *p;
-  u32 got = 0;
+  u32 got = 0, began;
   if (!n || n > 8u * 1024 * 1024) { LOG("[player] mp4: index of %u bytes is too large", n); why("индекс файла слишком большой"); return 0; }
   p = os_alloc(n);
   if (!p) { LOG("[player] mp4: no memory for %u bytes", n); why("не хватило памяти"); return 0; }
-  /* A film index can be several megabytes. Read it in pieces so a dropped range can be asked again. */
-  while (got < n && !stopped_now(stop)) {
-    u32 chunk = n - got;
-    if (chunk > 1024u * 1024) chunk = 1024u * 1024;
-    if (!range(h, s, path, at + got, p + got, chunk, stop)) { os_free(p); return 0; }
-    got += chunk;
+  began = GetTickCount();
+  if (n > 512u * 1024 && slurp_parts(at, n, p, stop)) got = n;
+  else {
+    http_close(h);
+    while (got < n && !stopped_now(stop)) {
+      u32 chunk = n - got;
+      if (chunk > 1024u * 1024) chunk = 1024u * 1024;
+      if (!range(h, s, path, at + got, p + got, chunk, stop)) { os_free(p); return 0; }
+      got += chunk;
+    }
   }
+  LOG("[player] mp4 index read, %u bytes in %u ms", got, GetTickCount() - began);
   if (got != n) { os_free(p); return 0; }
   return p;
 }
@@ -359,7 +459,6 @@ int mp4_play(http *h, const char *url, const server *s, const char *path, const 
       moov_n = at + size - body;
       LOG("[player] mp4 index at %u, %u bytes", at, moov_n);
       moov = slurp(h, s, path, body, moov_n, stop);
-      if (moov) LOG("[player] mp4 index read, %u bytes", moov_n);
       break;
     }
     if (size < 8) break;

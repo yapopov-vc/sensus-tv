@@ -327,33 +327,20 @@ static u32 picture_ms(const omx_buffer *b)
   return time_out((u32)(((u64)b->time_hi << 32 | b->time_lo) >> 3) / 125u);
 }
 
-/* The time of the next picture already waiting, without taking it out of the time row. */
-static int next_picture_ms(u32 *ms)
-{
-  omx_buffer *b = 0;
-  u32 told;
-  int least = -1;
-  lock_in(&lk);
-  if (out_got != out_put) b = out_full[out_got % 64];
-  lock_out(&lk);
-  if (!b || !b->filled) return 0;
-  told = (u32)(((u64)b->time_hi << 32 | b->time_lo) >> 3) / 125u;
-  lock_in(&lk);
-  for (int i = 0; i < insides; i++) if (inside[i] == told) least = i;
-  if (least < 0) for (int i = 0; i < insides; i++) if (least < 0 || inside[i] < inside[least]) least = i;
-  if (least < 0 && !told) { lock_out(&lk); return 0; } /* the next time is not known: copy this picture */
-  *ms = least >= 0 ? inside[least] : told;
-  lock_out(&lk);
-  return 1;
-}
-
-/* A picture the screen will not show is not copied. A late picture is copied when it is the newest one due. */
+/* A picture whose time has not come is copied so the screen can show it then.
+ * A late picture is copied when it is newer than the picture already copied.
+ * The old rule copied a late picture only when the next waiting picture was still
+ * in the future. The decoder has a few output buffers. Once the sound clock was
+ * ahead, every late picture saw another late picture behind it, so none was copied.
+ * The decoder kept handing pictures out and the sound kept moving. The screen stayed
+ * on the last copied frame. */
+static u32 copied_ms;
+static int copied_any;
 static int picture_shown(u32 ms)
 {
-  u32 clock = player_clock(), next;
-  if ((int)(ms - clock) > 0) return 1;                 /* its time has not come: the screen will show it */
-  if (!next_picture_ms(&next)) return 1;               /* the newest picture out, including a late one */
-  return (int)(next - clock) > 0;                      /* the next one is not due yet: this is the newest due */
+  u32 clock = player_clock();
+  if ((int)(ms - clock) > 0) return 1;
+  return !copied_any || (int)(ms - copied_ms) > 0;
 }
 
 static int keep(const omx_buffer *b, u32 ms)
@@ -377,7 +364,11 @@ static int keep(const omx_buffer *b, u32 ms)
   }
   t = GetTickCount() - t;
   copy_ms = t;
-  if (picture_mode) frames_commit(ms, (int)w, (int)h);
+  if (picture_mode) {
+    frames_commit(ms, (int)w, (int)h);
+    copied_ms = ms;
+    copied_any = 1;
+  }
   if (t > most) most = t;
   sum += t;
   if (!told) { told = 1; LOG("[video] taking a picture over: %u ms", t); }
@@ -432,6 +423,7 @@ void video_start(int w, int h)
   frames_reset();
   frames_want(1);
   frames_live(picture_mode);
+  copied_any = 0;
   video_copy_clear();
   if (!hold) video_state = VIDEO_FINE;
   SetEvent(work);
@@ -445,6 +437,7 @@ void video_restart(void)
   frames_reset();
   frames_want(1);
   frames_live(0);
+  copied_any = 0;
   SetEvent(work);
 }
 
