@@ -75,7 +75,7 @@ Rectangle {
                 model: page.packs
                 Rectangle {
                     width: column.width
-                    height: Theme.row + 8
+                    height: (modelData.title.length > 22 || modelData.detail.length > 28) ? 196 : Theme.row + 8
                     radius: Theme.radius
                     color: Theme.bgRaised
                     Column {
@@ -85,8 +85,8 @@ Rectangle {
                         anchors.rightMargin: Theme.gap
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 4
-                        Text { width: parent.width; text: modelData.title; elide: Text.ElideRight; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.sizeBody }
-                        Text { width: parent.width; text: modelData.detail; elide: Text.ElideRight; color: Theme.textDim; font.family: Theme.font; font.pixelSize: Theme.sizeTiny }
+                        Text { width: parent.width; text: modelData.title; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.sizeBody }
+                        Text { width: parent.width; text: modelData.detail; wrapMode: Text.WordWrap; maximumLineCount: 4; elide: Text.ElideRight; color: Theme.textDim; font.family: Theme.font; font.pixelSize: Theme.sizeTiny }
                     }
                     SensusButton {
                         id: addPack

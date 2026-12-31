@@ -16,7 +16,8 @@ Rectangle {
     property string playerState: ""
     property string quality: ""
     property int chosenBandwidth: 0
-    property int maxHeight: 720
+    property int frameWidth: 748
+    property int frameHeight: 421
     property string carSource: ""
     property string playerDetail: ""
     property string unitInfo: ""
@@ -25,16 +26,28 @@ Rectangle {
     signal back()
     color: Theme.bg
     clip: true
+    onVisibleChanged: if (visible) flick.contentY = 0
 
     function hms(t) {
         var d = new Date(t);
         function two(n) { return (n < 10 ? "0" : "") + n; }
         return two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds());
     }
+    function stateText() {
+        var s = page.playerState;
+        if (s === "playing") s = "играет";
+        else if (s === "paused") s = "пауза";
+        else if (s === "loading") s = "подключается";
+        else if (s === "error") s = "ошибка";
+        else if (s === "idle" || s === "") s = "остановлен";
+        else if (s === "noplayer") s = "нет плеера";
+        return s + (page.quality ? " \u00b7 " + page.quality : "");
+    }
 
     PageHeader { id: header; width: parent.width; title: "Диагностика"; onBack: page.back() }
 
     Flickable {
+        id: flick
         x: 0
         y: header.height
         width: parent.width
@@ -78,8 +91,8 @@ Rectangle {
 
             SectionTitle { text: "Плеер" }
             InfoRow { label: "Канал"; value: page.channelName !== "" ? page.channelName : "—" }
-            InfoRow { label: "Состояние"; value: page.playerState + (page.quality ? " \u00b7 " + page.quality : "") }
-            InfoRow { label: "Макс. разрешение"; value: page.maxHeight + "p" }
+            InfoRow { label: "Состояние"; value: page.stateText() }
+            InfoRow { label: "Кадр"; value: page.frameWidth + "×" + page.frameHeight }
             InfoRow { label: "Выбранный поток"; value: page.quality !== "" ? page.quality + (page.chosenBandwidth ? " · " + Math.round(page.chosenBandwidth / 1000) + " кбит/с" : "") : "—" }
             Text {
                 width: parent.width
@@ -98,6 +111,8 @@ Rectangle {
             SectionTitle { text: "Последние сигналы" }
             Text {
                 visible: page.events.length === 0
+                width: parent.width
+                wrapMode: Text.WordWrap
                 text: "Пока ни одного: машина присылает только изменения. Проедьте несколько метров с пассажиром — тогда должны появиться restricted и speed level."
                 color: Theme.textDim
                 font.family: Theme.font

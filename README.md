@@ -32,9 +32,9 @@ your warranty.
     only in the URL fragment) and sends it through a [Piping Server](https://github.com/nwtgck/piping-server)
     (`ppng.io` by default), where the car is waiting. The relay only sees ciphertext.
 - **Steering-wheel keys**: next/previous channel and play/pause.
-- **Maximum resolution** in Settings: 480p, 576p, 720p (default) or 1080p. The app plays the best
-  H.264 variant up to that height, or the smallest one if a channel offers nothing lower. The screen
-  shows video in 748×421; 1080p is not yet confirmed on the unit's decoder in a car.
+- **Picture size**: Settings has no resolution choice. The app plays the largest H.264 variant that
+  fits inside the video frame it draws (748×421 on the watch screen). A larger stream is not opened.
+  1080p is not yet confirmed on the unit's decoder in a car.
 
 ## Video while driving
 

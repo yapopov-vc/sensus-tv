@@ -76,6 +76,7 @@ u32 frames_decoded(void);
 /* ---- sound.c: samples in, and the clock everything goes by (Senstream) ---- */
 void sound_start(void);
 void sound_flush(void);
+void sound_seek(u32 ms);                               /* empty the ring and stand the clock at the seek time */
 int sound_put(const short *s, int frames, int channels, int rate, u32 ms);
 void sound_play(int on);
 u32 sound_waiting(void);

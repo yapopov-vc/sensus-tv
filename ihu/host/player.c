@@ -16,7 +16,7 @@
 #include "http.h"
 #include "mp4.h"
 
-enum { URL_MOST = 1024, PLAYLIST_MOST = 512 * 1024, SEGMENTS = 128, READ = 16384, DEFAULT_HEIGHT = 720, POLL_MS = 300 };
+enum { URL_MOST = 1024, PLAYLIST_MOST = 512 * 1024, SEGMENTS = 128, READ = 16384, POLL_MS = 300 };
 
 volatile int player_state;
 static lock lk;
@@ -33,7 +33,8 @@ static u32 first_ms, first_tick, audio_ms, audio_part, aac_bad, segments_read, s
 static int last_http, playlist_ok;
 static u32 video_pushed, audio_frames, video_drops;
 static int seek_key;                                   /* the queue filled: wait for a key picture, then start the decoder again */
-static int max_height = DEFAULT_HEIGHT;
+static u32 seek_gate;                                  /* drop pictures that still belong to the place before a seek */
+static int frame_w = 748, frame_h = 421;
 static int chosen_w, chosen_h, chosen_bw;
 static u32 segment_ms, shown_window, shown_rate, shown_tick;
 static int decoder_w, decoder_h;
@@ -97,16 +98,16 @@ static int attr_int(const char *l, const char *key)
   return at < 0 ? 0 : str_int(l + at + (int)strlen(key), 0);
 }
 
-/* the variant for the settings: H.264, at most max_height and the matching width and bitrate.
+/* the variant that fits the picture frame: H.264, width and height at most the frame.
  * A larger variant is not played when none fits. The page usually chooses first and passes the media playlist. */
 static int choose(const char *text, const char *base, char *out, int cap)
 {
   char line[URL_MOST];
   int best_h = -1, best_bw = 0, best_w = 0, have = 0;
   int h = 0, w = 0, bw = 0, h264 = 0, next = 0;
-  int limit_h = max_height > 0 ? max_height : DEFAULT_HEIGHT;
-  int limit_w = (limit_h * 16 + 8) / 9;
-  int limit_bw = limit_h > 720 ? 12000000 : 4000000;
+  int limit_h = frame_h > 0 ? frame_h : 421;
+  int limit_w = frame_w > 0 ? frame_w : 748;
+  int limit_bw = 12000000;
   char best[URL_MOST] = "";
   for (const char *p = text; (p = next_line(p, line, sizeof line)) != 0; ) {
     if (!str_find(line, "#EXT-X-STREAM-INF:")) {
@@ -127,7 +128,8 @@ static int choose(const char *text, const char *base, char *out, int cap)
     next = 0;
     if (!h264) continue;
     have = 1;
-    if (h <= limit_h && (!w || w <= limit_w) && bw <= limit_bw && (h > best_h || (h == best_h && bw > best_bw))) {
+    if (h > 1080 || w > 1920 || bw > limit_bw) continue;
+    if (h <= limit_h && (!w || w <= limit_w) && (h > best_h || (h == best_h && bw > best_bw))) {
       best_h = h; best_bw = bw; best_w = w; str_copy(best, sizeof best, line);
     }
   }
@@ -136,7 +138,7 @@ static int choose(const char *text, const char *base, char *out, int cap)
   chosen_w = best_w;
   chosen_h = best_h;
   chosen_bw = best_bw;
-  LOG("[player] variant %dx%d, %d bit/s, limit %dp", chosen_w, chosen_h, chosen_bw, limit_h);
+  LOG("[player] variant %dx%d, %d bit/s, frame %dx%d", chosen_w, chosen_h, chosen_bw, limit_w, limit_h);
   return 1;
 }
 
@@ -195,6 +197,11 @@ static int session_seq;
 static void got_video(void *ctx, const u8 *p, u32 n, u32 ms)
 {
   (void)ctx;
+  if (seek_gate) {
+    int off = (int)(ms - seek_gate);
+    if (off < -20000 || off > 20000) return;            /* still the picture from before the seek */
+    seek_gate = 0;
+  }
   if (!any_video) { any_video = 1; first_ms = ms; first_tick = GetTickCount(); }
   /* A film keeps its decoder. Restarting it on a clock jump held one picture for seconds on the car. */
   if (!film_session && video_on && audio_ms && (ms + 800 < audio_ms || ms > audio_ms + 2500)) {
@@ -208,8 +215,8 @@ static void got_video(void *ctx, const u8 *p, u32 n, u32 ms)
   if (!video_on) {
     int w = 0, h = 0;
     if (!h264_size(p, n, &w, &h)) return;              /* until a picture with its sizes, which can be begun at */
-    if (max_height > 0 && h > max_height) {
-      set_trouble("поток выше выбранной высоты");
+    if (h > 1080 || w > 1920) {
+      set_trouble("поток больше, чем декодер открывает");
       player_state = PLAYER_ERROR;
       stop_now = 1;
       return;
@@ -275,6 +282,10 @@ static void got_audio(void *ctx, const u8 *p, u32 n, u32 ms)
 {
   (void)ctx;
   if (!demux.audio_aac) return;                        /* MPEG audio: not on a broadcaster's stream */
+  if (seek_gate) {
+    int seek_off = (int)(ms - seek_gate);
+    if (seek_off < -20000 || seek_off > 20000) return;
+  }
   int off = (int)(ms - audio_ms);
   if (off > 200 || off < -200) { audio_ms = ms; audio_part = 0; }
   aac_bad += (u32)aac_push(dec, p, n, got_pairs, 0);
@@ -289,6 +300,7 @@ static void begin(void)
   last_http = playlist_ok = 0;
   video_pushed = audio_frames = video_drops = 0;
   seek_key = 0;
+  seek_gate = 0;
   video_copy_clear();
   picture_upload_clear();
   segment_ms = shown_window = shown_rate = 0;
@@ -378,7 +390,7 @@ static void session(int seq, const char *url)
   char *text = fetch(h, url, &n, &status);
   if (!text) { player_state = PLAYER_ERROR; LOG("[player] the playlist does not come: %d", status); return; }
   if (str_find(text, "#EXT-X-STREAM-INF") >= 0) {
-    if (!choose(text, url, media_url, sizeof media_url)) { os_free(text); set_trouble("нет потока в пределах выбранной высоты"); player_state = PLAYER_ERROR; return; }
+    if (!choose(text, url, media_url, sizeof media_url)) { os_free(text); set_trouble("нет потока, который помещается в кадр"); player_state = PLAYER_ERROR; return; }
     os_free(text);
     text = 0;
   } else str_copy(media_url, sizeof media_url, url);
@@ -477,7 +489,17 @@ void player_pause(int paused_now)
 void player_seek(int ms)
 {
   if (ms < 0) ms = 0;
-  if (mp4_can_seek()) mp4_seek((u32)ms);
+  if (!mp4_can_seek()) return;
+  /* The sound clock has to jump with the picture. A flushed clock stands at 0, and pictures
+   * at the new place then stay in the future and are not shown. Stand the clock at the seek. */
+  sound_seek((u32)ms);
+  if (video_on) video_restart();
+  audio_ms = (u32)ms;
+  audio_part = 0;
+  first_ms = (u32)ms;
+  first_tick = GetTickCount();
+  seek_gate = (u32)ms ? (u32)ms : 1;
+  mp4_seek((u32)ms);
 }
 u32 player_time(void) { return mp4_can_seek() ? mp4_time() : player_clock(); }
 u32 player_span(void) { return mp4_can_seek() ? mp4_span() : 0; }
@@ -515,7 +537,8 @@ void player_watch(void)
   stop_now = 1;
 }
 void player_picture(int on) { picture_on = on; }
-void player_max_height(int height) { if (height > 0) max_height = height; }
+void player_max_height(int height) { if (height > 0) frame_h = height; }
+void player_frame(int w, int h) { if (w > 0 && h > 0) { frame_w = w; frame_h = h; } }
 void player_variant(int w, int h, int bw) { chosen_w = w; chosen_h = h; chosen_bw = bw; }
 void player_shown(void)
 {

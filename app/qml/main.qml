@@ -69,6 +69,9 @@ Item {
     property var playlistMiss: ({})         // source id -> 1 when the last fetch failed
     property var playlistBusy: ({})         // source id -> 1 while that playlist fetch is in flight
     property int pendingSeek: 0
+    property int seekTries: 0
+    property int seekIssued: 0
+    property bool seekHeld: false
     property var guides: ({})               // source id -> Xmltv.parse()
     property var channels: []
     property var films: []
@@ -77,14 +80,29 @@ Item {
     property bool watching: false
     property string seekNote: ""
     property string currentKey: ""
+    property string lastLiveKey: ""
+    property bool opening: false            // master playlist or film is still being opened
     property int tab: 0
-    onTabChanged: if (tab !== 0 && !filmWatch) watching = false
+    // A tab change has to leave the watch screen, including when the host sets tab itself.
+    onTabChanged: {
+        if (!watching)
+            return;
+        if (filmWatch) {
+            var film = filmByKey(currentKey);
+            if (film && tab === filmTab(film))
+                return;
+        } else if (tab === 0) {
+            return;
+        }
+        leaveWatch();
+    }
     property string page: ""                // "", "add", "url", "usb", "phone", "diagnostics"
     property var candidate: null
     property bool videoOnly: false
     property real now: new Date().getTime()
     property bool started: false
     property int revision: 0                // bumped when `model` changes in place
+    property int placeTick: 0               // bumped when a film place is saved in place
     property int nextRequest: 1
     property var callbacks: ({})
     property var usbInfo: ({ present: false, files: [] })
@@ -92,7 +110,8 @@ Item {
     property int tuneToken: 0
     property string quality: ""
     property int chosenBandwidth: 0
-    property int maxHeight: Hls.DEFAULT_MAX_HEIGHT
+    property int frameWidth: 748
+    property int frameHeight: 421
     property bool testOverride: Motion.TEST_OVERRIDE_DEFAULT
     property bool testRevealed: false       // the hidden Settings item, shown after a long press on the version
     property int carReports: 0              // car signal reports since start
@@ -133,19 +152,27 @@ Item {
         testOverride = model.testOverride === undefined ? Motion.TEST_OVERRIDE_DEFAULT : !!model.testOverride;
         if (testOverride)
             logLine("[car] test override on");
-        if (Hls.MAX_HEIGHTS.indexOf(model.maxHeight) >= 0)
-            maxHeight = model.maxHeight;
-        wantsMaxHeight(maxHeight);
+        wantsMaxHeight(frameHeight);
         started = true;
         loadAll();
         rebuild();
         var key = model.last;
         if (indexOfKey(key) < 0 && !filmByKey(key) && channels.length > 0)
             key = channels[0].key;
-        if (key && filmByKey(key))
-            watchFilm(filmByKey(key));
-        else if (key)
+        if (model.lastLive && indexOfKey(model.lastLive) >= 0)
+            lastLiveKey = model.lastLive;
+        else if (key && indexOfKey(key) >= 0)
+            lastLiveKey = key;
+        if (key && filmByKey(key)) {
+            var places = model.places || ({});
+            if (places[key] > 0)
+                resumeFilm(filmByKey(key));
+            else
+                watchFilm(filmByKey(key));
+        } else if (key) {
+            lastLiveKey = key;
             tune(indexOfKey(key));
+        }
     }
 
     function save() {
@@ -170,8 +197,11 @@ Item {
             delete callbacks[r.id];
             cb(r);
         }
-        if (ok)
+        if (ok) {
             retryPlaylists();
+            if (root.watching && video.state_ === "error" && root.current)
+                root.playChannel(root.current);
+        }
         r.text = "";
     }
     onUsbChanged: {
@@ -191,13 +221,11 @@ Item {
     }
 
     function retryPlaylists() {
-        for (var id in playlistMiss) {
-            if (playlistBusy[id])
+        for (var i = 0; i < model.sources.length; i++) {
+            var src = model.sources[i];
+            if (src.kind !== "playlist" || !src.url || parsed[src.id] || playlistBusy[src.id])
                 continue;
-            var src = Sources.findSource(model, id);
-            if (src)
-                loadPlaylist(src);
-            return;
+            loadPlaylist(src);
         }
     }
 
@@ -277,7 +305,10 @@ Item {
 
     function rebuild() {
         var list = Sources.channels(model, catalog, parsed);
+        var hasGuide = false;
+        for (var gid in guides) { hasGuide = true; break; }
         for (var i = 0; i < list.length; i++) {
+            if (!hasGuide) { list[i].now = ""; continue; }
             var up = upcoming(list[i], 1);
             list[i].now = up.length > 0 && up[0].start <= now ? "Сейчас: " + up[0].title : "";
         }
@@ -308,16 +339,40 @@ Item {
         return -1;
     }
 
+    function plural(n, one, few, many) {
+        var a = n % 10, b = n % 100;
+        if (a === 1 && b !== 11)
+            return one;
+        if (a >= 2 && a <= 4 && (b < 12 || b > 14))
+            return few;
+        return many;
+    }
+
     function sourceRows() {
         var rows = [];
         for (var i = 0; i < model.sources.length; i++) {
             var s = model.sources[i];
-            var n = 0;
+            var n = 0, f = 0, series = 0;
             for (var j = 0; j < channels.length; j++)
                 if (channels[j].sourceId === s.id) n++;
+            for (var fi = 0; fi < films.length; fi++) {
+                if (films[fi].sourceId !== s.id)
+                    continue;
+                if (Vod.episode(films[fi].name))
+                    series++;
+                else
+                    f++;
+            }
             var how = s.kind === "pack" ? "Встроенный пакет" : s.origin === "usb" ? "С флешки, копия в машине" :
-                s.origin === "phone" ? "С телефона" : "По адресу";
-            rows.push({ sid: s.id, title: s.name, detail: how + " \u00b7 " + n + " кан.", kind: "source",
+                s.origin === "phone" ? "С телефона" : s.url ? "По адресу" : "В машине";
+            var count = "";
+            if (n || (!f && !series))
+                count = n + " " + plural(n, "канал", "канала", "каналов");
+            if (f)
+                count += (count ? " \u00b7 " : "") + f + " " + plural(f, "фильм", "фильма", "фильмов");
+            if (series)
+                count += (count ? " \u00b7 " : "") + series + " " + plural(series, "серия", "серии", "серий");
+            rows.push({ sid: s.id, title: s.name, detail: how + " \u00b7 " + count, kind: "source",
                         removable: s.kind !== "pack" || !isDefaultPack(s.packId), packId: s.packId || "",
                         section: "Мои источники" });
         }
@@ -472,7 +527,9 @@ Item {
             });
             parsed[id] = c.parsed;
             if (c.guide) guides[id] = c.guide;
-            toast.show("Добавлено: " + c.summary.channels + " кан., " + (c.summary.films || 0) + " фильм., " + (c.summary.series || 0) + " сер.");
+            toast.show("Добавлено: " + c.summary.channels + " " + plural(c.summary.channels, "канал", "канала", "каналов") +
+                       ", " + (c.summary.films || 0) + " " + plural(c.summary.films || 0, "фильм", "фильма", "фильмов") +
+                       ", " + (c.summary.series || 0) + " " + plural(c.summary.series || 0, "серия", "серии", "серий"));
         }
         save();
         rebuild();
@@ -532,38 +589,48 @@ Item {
         var ch = channels[index];
         watching = true;
         currentKey = ch.key;
+        lastLiveKey = ch.key;
         model.last = ch.key;
+        model.lastLive = ch.key;
         save();
         playChannel(ch);
     }
 
-    function setMaxHeight(h) {
-        if (Hls.MAX_HEIGHTS.indexOf(h) < 0 || h === maxHeight)
+    function noteFrame(w, h) {
+        if (!(w > 0) || !(h > 0))
             return;
-        maxHeight = h;
-        model.maxHeight = h;
-        wantsMaxHeight(h);
-        save();
-        logLine("[player] max height " + h);
-        if (current)
+        if (w === frameWidth && h === frameHeight)
+            return;
+        frameWidth = w;
+        frameHeight = h;
+        wantsMaxHeight(frameHeight);
+        // A choice still opening reads this frame when the master playlist returns.
+        // A channel that is already playing is chosen again for the new frame.
+        if (started && watching && current && !current.film && !opening)
             playChannel(current);
     }
 
-    // Pick the HLS variant for the chosen height: H.264, at most maxHeight.
+    // Pick the HLS variant that fits the picture frame. A larger stream is not played.
     function playChannel(ch) {
         tuneToken = tuneToken + 1;
         var token = tuneToken;
         quality = "";
         chosenBandwidth = 0;
+        opening = true;
         filmWatch = !!ch.film;
         filmRefuse = Vod.refusal(ch.url);
+        video.stop();
+        wantsStop();
         if (filmRefuse !== "") {
-            video.stop();
+            opening = false;
             return;
         }
         if (Vod.fileFilm(ch.url)) {
+            // Keep "Подключаюсь" until the file index is read and a picture can start.
+            // A large MP4 can stay black for several seconds after play() is called.
             video.play(ch.url);
             seekTimer.start();
+            openWatch.start();
             return;
         }
         request("fetch", ch.url, function (r) {
@@ -572,14 +639,16 @@ Item {
             var url = ch.url;
             if (r.status !== 200 || !r.text) {
                 filmRefuse = ch.film ? "Этот файл сейчас не открывается." : "";
+                opening = false;
                 if (!ch.film)
                     video.play(ch.url);
                 return;
             }
             if (r.status === 200 && Hls.isMaster(r.text)) {
-                var v = Hls.choose(Hls.variants(r.text, r.url || ch.url), maxHeight);
+                var v = Hls.chooseForFrame(Hls.variants(r.text, r.url || ch.url), frameWidth, frameHeight);
                 if (!v) {
-                    filmRefuse = "Нет потока в пределах выбранной высоты.";
+                    filmRefuse = "Нет потока, который помещается в кадр.";
+                    opening = false;
                     video.stop();
                     return;
                 }
@@ -598,25 +667,34 @@ Item {
                             return;
                         if (m.status === 200 && Vod.tooLong(m.text)) {
                             filmRefuse = "Фильм длиннее, чем плеер сейчас открывает.";
+                            opening = false;
                             video.stop();
                             return;
                         }
+                        opening = false;
                         video.play(url);
                     });
                     return;
                 }
             } else if (ch.film && r.status === 200 && Vod.tooLong(r.text)) {
                 filmRefuse = "Фильм длиннее, чем плеер сейчас открывает.";
+                opening = false;
                 video.stop();
                 return;
             }
+            opening = false;
             video.play(url);
         });
+    }
+
+    function filmTab(film) {
+        return film && Vod.episode(film.name) ? 2 : 1;
     }
 
     function watchFilm(film) {
         pendingSeek = 0;
         seekNote = "";
+        tab = filmTab(film);
         watching = true;
         currentKey = film.key;
         model.last = film.key;
@@ -626,37 +704,71 @@ Item {
 
     function leaveWatch() {
         savePlace();
+        pendingSeek = 0;
+        seekHeld = false;
+        seekTimer.stop();
         watching = false;
         videoOnly = false;
+        opening = false;
+        openWatch.stop();
+        quality = "";
+        chosenBandwidth = 0;
         video.stop();
         wantsStop();
         if (filmWatch) {
             filmWatch = false;
             filmRefuse = "";
-            if (channels.length && indexOfKey(currentKey) < 0)
-                currentKey = channels[0].key;
+            if (channels.length && indexOfKey(currentKey) < 0) {
+                if (lastLiveKey && indexOfKey(lastLiveKey) >= 0)
+                    currentKey = lastLiveKey;
+                else
+                    currentKey = channels[0].key;
+            }
         }
+    }
+
+    function openTab(index) {
+        videoOnly = false;
+        if (page !== "")
+            closePages();
+        if (watching)
+            leaveWatch();
+        tab = index;
     }
 
     function resumeFilm(film) {
         var places = model.places || ({});
         pendingSeek = places[film.key] || 0;
+        seekTries = 0;
+        seekIssued = 0;
+        seekHeld = false;
         seekNote = "";
+        tab = filmTab(film);
         watching = true;
         currentKey = film.key;
         model.last = film.key;
         save();
         playChannel(film);
+        if (pendingSeek > 0)
+            opening = true;
+    }
+
+    function placeMap(tick) {
+        return model.places || ({});
     }
 
     function savePlace() {
         if (!filmWatch || !currentKey)
             return;
-        if (!model.places)
-            model.places = {};
         var at = video.positionMs();
-        if (at > 0)
-            model.places[currentKey] = at;
+        if (!(at > 0))
+            return;
+        var next = {}, old = model.places || ({});
+        for (var key in old)
+            next[key] = old[key];
+        next[currentKey] = at;
+        model.places = next;
+        placeTick = placeTick + 1;
         save();
     }
 
@@ -707,21 +819,74 @@ Item {
     }
 
     Timer {
-        id: seekTimer
-        interval: 800
+        id: openWatch
+        interval: 200
         repeat: true
         onTriggered: {
-            if (root.pendingSeek > 0 && video.canSeek()) {
-                video.seekMs(root.pendingSeek);
-                root.pendingSeek = 0;
+            if (!root.opening) {
+                stop();
+                return;
+            }
+            if (root.pendingSeek > 0)
+                return;
+            var s = video.state_;
+            if (s === "playing" || s === "paused" || s === "error" || root.filmRefuse !== "") {
+                root.opening = false;
                 stop();
             }
         }
     }
 
     Timer {
+        id: seekTimer
+        interval: 800
+        repeat: true
+        onTriggered: {
+            if (!(root.pendingSeek > 0)) {
+                stop();
+                return;
+            }
+            root.seekTries = root.seekTries + 1;
+            if (!root.seekHeld && video.state_ === "playing") {
+                video.togglePause();
+                root.seekHeld = true;
+            }
+            if (root.seekTries > 50) {
+                root.pendingSeek = 0;
+                root.opening = false;
+                if (root.seekHeld && video.state_ === "paused")
+                    video.togglePause();
+                root.seekHeld = false;
+                stop();
+                return;
+            }
+            if (!video.canSeek())
+                return;
+            var at = video.positionMs();
+            if (at > 0 && Math.abs(at - root.pendingSeek) < 2500) {
+                root.pendingSeek = 0;
+                root.opening = false;
+                if (root.seekHeld && video.state_ === "paused")
+                    video.togglePause();
+                root.seekHeld = false;
+                stop();
+                return;
+            }
+            if (root.seekIssued === 0 || root.seekTries - root.seekIssued >= 5) {
+                root.seekIssued = root.seekTries;
+                video.seekMs(root.pendingSeek);
+            }
+        }
+    }
+
+    Timer {
         interval: 30000; running: true; repeat: true
-        onTriggered: { root.now = new Date().getTime(); root.rebuild(); }
+        onTriggered: {
+            root.now = new Date().getTime();
+            var any = false;
+            for (var id in root.guides) { any = true; break; }
+            if (any) root.rebuild();
+        }
     }
 
     // ---- the screen ------------------------------------------------------------------------
@@ -760,6 +925,7 @@ Item {
             programme: root.current ? root.current.now : ""
             filmMode: root.filmWatch
             refuseText: root.filmRefuse
+            opening: root.opening
             hostState: root.playerState
             quality: root.quality
             playerDetail: root.playerDetail
@@ -771,7 +937,7 @@ Item {
             onWantsSeek: { root.seekNote = ""; root.wantsSeek(ms); }
             onRetry: if (root.current) root.playChannel(root.current)
             hostClock: root.playerClock
-            onPlaced: root.videoPlace(x, y, w, h, picture ? 1 : 0)
+            onPlaced: { root.noteFrame(w, h); root.videoPlace(x, y, w, h, picture ? 1 : 0); }
         }
 
         // video only: programme above and below, tap to return
@@ -934,7 +1100,7 @@ Item {
 
         Rectangle {
             id: browseHead
-            visible: root.full && !root.watching && !root.videoOnly && root.tab === 0
+            visible: root.full && !root.watching && !root.videoOnly && root.tab === 0 && root.page === ""
             y: Theme.shade
             width: parent.width
             height: 96
@@ -982,17 +1148,24 @@ Item {
         TabBar {
             id: tabs
             objectName: "tabs"
-            visible: root.full && !root.videoOnly
-            y: root.watching ? (filmControls.visible ? filmControls.y + filmControls.height : (channelBack.visible ? channelBack.y + channelBack.height + 8 : nowBar.y + nowBar.height)) : (browseHead.visible ? browseHead.y + browseHead.height : Theme.shade)
+            visible: root.full && root.page === ""
+            z: 2
+            y: {
+                if (root.videoOnly)
+                    return parent.height - height;
+                var raw = root.watching ? (filmControls.visible ? filmControls.y + filmControls.height : (channelBack.visible ? channelBack.y + channelBack.height + 8 : nowBar.y + nowBar.height)) : (browseHead.visible ? browseHead.y + browseHead.height : Theme.shade);
+                var last = parent.height - height;
+                return raw > last ? last : raw;
+            }
             width: parent.width
             labels: ["Каналы", "Фильмы", "Сериалы", "Источники", "Настройки"]
             current: root.tab
-            onPicked: { root.tab = index; if (index !== 0 && !root.filmWatch) root.watching = false; if (index === 0 && root.filmWatch) root.leaveWatch(); }
+            onPicked: root.openTab(index)
         }
 
         Item {
             id: content
-            visible: root.full && !root.videoOnly && !root.watching
+            visible: root.full && !root.videoOnly && !root.watching && root.page === ""
             y: tabs.y + tabs.height
             width: parent.width
             height: parent.height - y
@@ -1004,7 +1177,7 @@ Item {
                 channels: root.channels
                 currentKey: root.currentKey
                 offerGuide: false
-                onPicked: { root.currentKey = root.channels[index].key; }
+                onPicked: { root.currentKey = root.channels[index].key; root.lastLiveKey = root.currentKey; root.model.lastLive = root.currentKey; root.save(); }
                 onAddPlaylist: root.openPage("add")
                 onFavoriteToggled: {
                     Sources.toggleFavorite(root.model, root.channels[index].key);
@@ -1017,7 +1190,8 @@ Item {
                 visible: root.tab === 1
                 mode: "films"
                 films: root.films
-                places: root.model.places || ({})
+                places: root.placeMap(root.placeTick)
+                playingFilm: root.watching && root.filmWatch ? root.current : null
                 onWatch: root.watchFilm(film)
                 onResume: root.resumeFilm(film)
                 onAddPlaylist: root.openPage("add")
@@ -1027,7 +1201,8 @@ Item {
                 visible: root.tab === 2
                 mode: "series"
                 films: root.films
-                places: root.model.places || ({})
+                places: root.placeMap(root.placeTick)
+                playingFilm: root.watching && root.filmWatch ? root.current : null
                 onWatch: root.watchFilm(film)
                 onResume: root.resumeFilm(film)
                 onAddPlaylist: root.openPage("add")
@@ -1046,9 +1221,6 @@ Item {
                 version: root.version
                 revealed: root.testRevealed
                 testOverride: root.testOverride
-                maxHeight: root.maxHeight
-                maxHeights: Hls.MAX_HEIGHTS
-                onMaxHeightPicked: root.setMaxHeight(picked)
                 onRevealTest: root.testRevealed = true
                 onTestOverrideToggled: root.setTestOverride(!root.testOverride)
                 onDiagnosticsTapped: root.openPage("diagnostics")
@@ -1057,6 +1229,7 @@ Item {
 
         AddSourcePage {
             objectName: "addPage"
+            z: 4
             y: Theme.shade
             width: parent.width
             height: parent.height - Theme.shade
@@ -1071,6 +1244,7 @@ Item {
         UrlPage {
             id: urlPage
             objectName: "urlPage"
+            z: 4
             y: Theme.shade
             width: parent.width
             height: parent.height - Theme.shade
@@ -1083,6 +1257,7 @@ Item {
         }
         UsbPage {
             objectName: "usbPage"
+            z: 4
             y: Theme.shade
             width: parent.width
             height: parent.height - Theme.shade
@@ -1104,6 +1279,7 @@ Item {
         }
         QrPage {
             objectName: "qrPage"
+            z: 4
             y: Theme.shade
             width: parent.width
             height: parent.height - Theme.shade
@@ -1141,6 +1317,7 @@ Item {
 
         DiagnosticsPage {
             objectName: "diagnosticsPage"
+            z: 4
             y: Theme.shade
             width: parent.width
             height: parent.height - Theme.shade
@@ -1154,7 +1331,8 @@ Item {
             playerState: video.state_
             quality: root.quality
             chosenBandwidth: root.chosenBandwidth
-            maxHeight: root.maxHeight
+            frameWidth: root.frameWidth
+            frameHeight: root.frameHeight
             carSource: root.carSource
             playerDetail: root.playerDetail
             unitInfo: root.unitInfo

@@ -4,16 +4,16 @@
 // HLS master playlists and the choice of a variant the IHU 3.2 hardware decoder can play.
 // ES5 only: the head unit runs Qt 5.1.
 
-// What the app asks of a variant. Height is the user's choice (Settings, default 720): the screen
-// shows the picture in 748x421, and 1080p on the unit's decoder is still to be confirmed in a car.
-var MAX_HEIGHTS = [480, 576, 720, 1080];
-var DEFAULT_MAX_HEIGHT = 720;
-// The catalog check: a channel must offer an H.264 variant up to the highest choice, 1080p.
+// The catalog check: a channel must offer an H.264 variant the unit decoder can open.
+// Playback itself picks a variant that fits the picture frame the app draws.
 var LIMITS = { maxWidth: 1920, maxHeight: 1080, maxBandwidth: 12000000 };
+var DEFAULT_FRAME_WIDTH = 748;
+var DEFAULT_FRAME_HEIGHT = 421;
 
-function limitsFor(maxHeight) {
-    var h = MAX_HEIGHTS.indexOf(maxHeight) >= 0 ? maxHeight : DEFAULT_MAX_HEIGHT;
-    return { maxWidth: Math.round(h * 16 / 9), maxHeight: h, maxBandwidth: h > 720 ? 12000000 : 4000000 };
+function limitsForFrame(frameWidth, frameHeight) {
+    var w = frameWidth > 0 ? frameWidth : DEFAULT_FRAME_WIDTH;
+    var h = frameHeight > 0 ? frameHeight : DEFAULT_FRAME_HEIGHT;
+    return { maxWidth: w, maxHeight: h, maxBandwidth: LIMITS.maxBandwidth };
 }
 
 function attrList(s) {
@@ -89,9 +89,10 @@ function fits(v, limits) {
     return v.bandwidth <= limits.maxBandwidth;
 }
 
-// The variant to play for a height choice. Null when no H.264 variant fits: a larger one is not played.
-function choose(list, maxHeight) {
-    return pick(list, limitsFor(maxHeight));
+// The largest H.264 variant that fits inside the drawn frame.
+// Null when none fits: a larger stream is not played.
+function chooseForFrame(list, frameWidth, frameHeight) {
+    return pick(list, limitsForFrame(frameWidth, frameHeight));
 }
 
 // The best variant within the limits; null when none fits.

@@ -160,7 +160,7 @@ Rectangle {
             case 8: bridge.shot("override-driving"); check(a.pictureAllowed, "override shows the picture while restricted"); a.setTestOverride(false); break;
             case 9: bridge.shot("restricted"); check(!a.pictureAllowed, "no picture while restricted without the override"); shell.steer("next"); break;
             case 10: a.tab = 4; a.testRevealed = true; break;
-            case 11: bridge.shot("settings"); a.setMaxHeight(1080); check(a.maxHeight === 1080, "resolution choice"); a.setMaxHeight(720); a.openPage("diagnostics"); break;
+            case 11: bridge.shot("settings"); check(a.frameWidth > 0 && a.frameHeight > 0, "watch frame size"); a.openPage("diagnostics"); break;
             case 12: bridge.shot("diagnostics"); a.closePages(); shell.fullScreen = false; break;
             case 13: bridge.shot("widget"); break;
             default:

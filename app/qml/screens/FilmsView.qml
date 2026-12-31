@@ -13,6 +13,7 @@ Item {
     property var rows: Vod.only(Vod.library(films), mode === "series" ? "series" : "film")
     property var openSeries: null
     property var card: null
+    property var playingFilm: null
     signal watch(var film)
     signal resume(var film)
     signal addPlaylist()
@@ -23,6 +24,26 @@ Item {
 
     function showCard(film) {
         card = film;
+    }
+
+    // Next episode changes the film that is playing. The card left behind must be that film,
+    // not the episode that was opened first. Leaving playback returns to the list.
+    onPlayingFilmChanged: {
+        if (!playingFilm) {
+            card = null;
+            return;
+        }
+        var series = !!Vod.episode(playingFilm.name);
+        if ((mode === "series") !== series)
+            return;
+        card = playingFilm;
+        if (series && !openSeries) {
+            var list = rows;
+            for (var i = 0; i < list.length; i++) {
+                if (list[i].kind === "series" && list[i].title === Vod.episode(playingFilm.name).title)
+                    openSeries = list[i];
+            }
+        }
     }
 
     ListView {

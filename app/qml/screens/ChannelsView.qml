@@ -15,34 +15,44 @@ Item {
     signal guideWanted()
     signal addPlaylist()
 
-    function groupList() {
-        var seen = {}, out = ["", "\u2605"];
-        for (var i = 0; i < channels.length; i++) {
-            var g = channels[i].group;
-            if (g && !seen[g]) {
-                seen[g] = true;
-                out.push(g);
-            }
-        }
-        return out;
-    }
-    function visibleIndexes() {
-        var out = [];
+    // The shown rows are rebuilt once when the channel list or the filter changes.
+    // A JavaScript array of about 11000 indexes used directly as a ListView model
+    // faulted the Qt 5.1 engine when the watch screen closed onto this list.
+    property var shown: []
+    property var groups: ["", "\u2605"]
+    function rebuildShown() {
+        var seen = {}, nextGroups = ["", "\u2605"], nextShown = [];
         for (var i = 0; i < channels.length; i++) {
             var c = channels[i];
+            var g = c.group;
+            if (g && !seen[g]) {
+                seen[g] = true;
+                nextGroups.push(g);
+            }
             if (filter === "" || (filter === "\u2605" && c.favorite) || c.group === filter)
-                out.push(i);
+                nextShown.push(i);
         }
-        return out;
+        groups = nextGroups;
+        shown = nextShown;
     }
     function currentRow() {
-        var rows = visibleIndexes();
-        for (var i = 0; i < rows.length; i++)
-            if (channels[rows[i]].key === currentKey)
+        for (var i = 0; i < shown.length; i++)
+            if (channels[shown[i]] && channels[shown[i]].key === currentKey)
                 return i;
         return -1;
     }
-    onCurrentKeyChanged: { var r = currentRow(); if (r >= 0) list.positionViewAtIndex(r, ListView.Contain); }
+    onChannelsChanged: rebuildShown()
+    onFilterChanged: rebuildShown()
+    onCurrentKeyChanged: placeTimer.restart()
+    Component.onCompleted: rebuildShown()
+    Timer {
+        id: placeTimer
+        interval: 0
+        onTriggered: {
+            var r = view.currentRow();
+            if (r >= 0) list.positionViewAtIndex(r, ListView.Contain);
+        }
+    }
 
     SensusButton {
         visible: view.offerGuide
@@ -65,7 +75,7 @@ Item {
         header: Item { width: Theme.pad - 10; height: 1 }
         footer: Item { width: Theme.pad - 10; height: 1 }
         clip: true
-        model: view.groupList()
+        model: view.groups
         delegate: Rectangle {
             height: 64
             y: 0
@@ -92,10 +102,11 @@ Item {
         width: parent.width
         height: parent.height - y
         clip: true
-        model: view.visibleIndexes()
+        model: view.shown.length
         delegate: Rectangle {
-            property var ch: view.channels[modelData]
-            property bool current: ch.key === view.currentKey
+            property int channelIndex: view.shown[index]
+            property var ch: view.channels[channelIndex]
+            property bool current: ch && ch.key === view.currentKey
             width: list.width
             height: 96
             color: rowArea.pressed ? Theme.bgPressed : current ? "#14263a" : "transparent"
@@ -105,7 +116,7 @@ Item {
                 x: Theme.pad
                 anchors.verticalCenter: parent.verticalCenter
                 width: 56
-                text: modelData + 1
+                text: channelIndex + 1
                 color: parent.current ? Theme.accent : Theme.textFaint
                 font.family: Theme.font
                 font.pixelSize: Theme.sizeBody
@@ -117,7 +128,7 @@ Item {
                 spacing: 2
                 Text {
                     width: parent.width
-                    text: ch.name
+                    text: ch ? ch.name : ""
                     elide: Text.ElideRight
                     color: current ? Theme.accent : Theme.text
                     font.family: Theme.font
@@ -125,26 +136,28 @@ Item {
                 }
                 Text {
                     width: parent.width
-                    text: ch.now ? ch.now : (ch.group ? ch.group + " \u00b7 " : "") + ch.sourceName
+                    text: !ch ? "" : (ch.now ? ch.now : (ch.group ? ch.group + " \u00b7 " : "") + ch.sourceName)
                     elide: Text.ElideRight
                     color: Theme.textDim
                     font.family: Theme.font
                     font.pixelSize: Theme.sizeTiny
                 }
             }
-            MouseArea { id: rowArea; anchors.fill: parent; onClicked: view.picked(modelData) }
+            MouseArea { id: rowArea; anchors.fill: parent; onClicked: view.picked(channelIndex) }
             Rectangle {
                 id: star
                 anchors.right: parent.right
-                width: 88; height: parent.height
+                anchors.rightMargin: 8
+                width: 112; height: parent.height
                 color: starArea.pressed ? Theme.bgPressed : "transparent"
                 Text {
                     anchors.centerIn: parent
                     text: "Избр."
-                    color: ch.favorite ? Theme.warn : Theme.textFaint
-                    font.pixelSize: 34
+                    color: ch && ch.favorite ? Theme.warn : Theme.textFaint
+                    font.family: Theme.font
+                    font.pixelSize: Theme.sizeSmall
                 }
-                MouseArea { id: starArea; anchors.fill: parent; onClicked: view.favoriteToggled(modelData) }
+                MouseArea { id: starArea; anchors.fill: parent; onClicked: view.favoriteToggled(channelIndex) }
             }
             Rectangle { anchors.bottom: parent.bottom; x: Theme.pad; width: parent.width - 2 * Theme.pad; height: 1; color: Theme.line }
         }

@@ -19,6 +19,7 @@ Rectangle {
     property string playerDetail: ""
     property bool filmMode: false
     property string refuseText: ""
+    property bool opening: false
     property bool covered: false               // a page lies over the area: the unit's native picture must not be drawn
     readonly property var backend: loader.item
     readonly property string state_: backend ? backend.playerState : hostState
@@ -160,12 +161,12 @@ Rectangle {
 
     Text {
         anchors.centerIn: parent
-        visible: area.refuseText !== "" || (area.pictureAllowed && (area.state_ === "loading" || area.state_ === "error" || area.state_ === "idle" || area.state_ === "noplayer"))
+        visible: area.refuseText !== "" || area.opening || (area.pictureAllowed && (area.state_ === "loading" || area.state_ === "error" || area.state_ === "idle" || area.state_ === "noplayer"))
         width: parent.width - 2 * Theme.pad
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
         text: area.refuseText !== "" ? area.refuseText :
-              area.state_ === "loading" ? "Подключаюсь\u2026" :
+              (area.opening || area.state_ === "loading") ? "Подключаюсь\u2026" :
               area.state_ === "error" ? (area.filmMode ? "Этот файл сейчас не играет" : "Канал недоступен") :
               area.state_ === "noplayer" ? "Видео здесь будет показываться.\nПлеера в этой тестовой сборке ещё нет." : (area.filmMode ? "Выберите фильм" : "Выберите канал")
         color: area.state_ === "error" ? Theme.bad : area.state_ === "noplayer" ? Theme.good : Theme.textDim
@@ -174,28 +175,32 @@ Rectangle {
     }
     Text {
         anchors.centerIn: parent
-        visible: area.pictureAllowed && area.state_ === "paused"
+        visible: area.pictureAllowed && area.state_ === "paused" && !area.opening
         text: "Пауза"
         color: "#ccffffff"
         font.family: Theme.font
         font.pixelSize: Theme.sizeLarge
     }
+    MouseArea { anchors.fill: parent; onClicked: area.tapped() }
+
     SensusButton {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Theme.pad
         width: 220
-        visible: area.filmMode && area.state_ === "error"
+        visible: area.state_ === "error" || area.refuseText !== ""
         primary: true
+        z: 1
         label: "Повторить"
         onTapped: area.retry()
     }
 
-    MouseArea { anchors.fill: parent; onClicked: area.tapped() }
-
     Column {
-        x: Theme.pad; y: Theme.pad
+        x: Theme.pad + 8; y: Theme.pad + 8
+        width: parent.width - 2 * (Theme.pad + 8)
         spacing: 8
+        z: 1
+        clip: true
         Badge {
             objectName: "overrideBadge"
             label: area.overrideBadge

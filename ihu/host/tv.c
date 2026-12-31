@@ -389,6 +389,7 @@ void tv_video_place(int x, int y, int w, int h, int picture)
 {
   ihu_log(L"[video] place %d,%d %dx%d, picture %d", x, y, w, h, picture);
   area.x = x; area.y = y; area.w = w; area.h = h; area.picture = picture;
+  if (w > 0 && h > 0) player_frame(w, h);
   player_picture(picture && shown);
   tile_redraw();
 }

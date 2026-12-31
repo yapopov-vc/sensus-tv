@@ -47,6 +47,15 @@ u32 sound_ms(void)
 static void set_clock(u32 ms, u32 most) { lock_in(&lk); clock_ms = ms; clock_tick = GetTickCount(); clock_most = most; lock_out(&lk); }
 
 void sound_flush(void) { lock_in(&lk); in = out = marks = 0; clock_ms = clock_most = 0; lock_out(&lk); }
+void sound_seek(u32 ms)
+{
+  lock_in(&lk);
+  in = out = marks = 0;
+  clock_ms = ms;
+  clock_tick = GetTickCount();
+  clock_most = 0;
+  lock_out(&lk);
+}
 
 int sound_put(const short *s, int frames, int channels, int hz, u32 ms)
 {

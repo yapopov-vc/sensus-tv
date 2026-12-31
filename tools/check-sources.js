@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Checks sources/sources.json: the catalog rules (CONTRIBUTING.md) always, and with --online that
-// every stream loads, offers an H.264 variant up to 1080p (the highest choice in the app's
-// settings), and serves segments. The report names the variant the default setting (720p) plays.
+// every stream loads, offers an H.264 variant up to 1080p (the decoder limit), and serves
+// segments. The report names the variant that fits the 748x421 watch frame.
 //
 //   node tools/check-sources.js [--online] [--probe] [--json report.json] [catalog.json]
 'use strict';
@@ -143,9 +143,9 @@ async function checkStream(ch, options) {
         variants.map((v) => `${v.width}x${v.height} ${v.codecs}`).join('; ') + ')');
       return r;
     }
-    const atDefault = Hls.choose(variants, Hls.DEFAULT_MAX_HEIGHT);
+    const atFrame = Hls.chooseForFrame(variants, 748, 421);
     r.variant = { width: best.width, height: best.height, bandwidth: best.bandwidth, profile: best.profile, codecs: best.codecs,
-                  defaultHeight: atDefault ? atDefault.height : 0 };
+                  defaultHeight: atFrame ? atFrame.height : 0, frameUri: atFrame ? atFrame.uri : "" };
     const media = await get(best.uri);
     host(media.url);
     if (media.status !== 200) {
@@ -198,7 +198,7 @@ function markdown(errors, results) {
     out.push('| Pack | Channel | Result | Variant | Hosts |', '|---|---|---|---|---|');
     for (const r of results) {
       const v = r.variant ? `${r.variant.width}x${r.variant.height} ${r.variant.profile} ${(r.variant.bandwidth / 1e6).toFixed(1)} Mbit/s` +
-        (r.variant.defaultHeight && r.variant.defaultHeight !== r.variant.height ? ` (at 720p setting: ${r.variant.defaultHeight}p)` : '') :
+        (r.variant.defaultHeight && r.variant.defaultHeight !== r.variant.height ? ` (fits watch frame: ${r.variant.defaultHeight}p)` : '') :
         r.probe ? `${r.probe.width}x${r.probe.height} ${r.probe.codec_name}` : '';
       out.push(`| ${r.pack} | ${r.name} | ${r.ok ? 'OK' : r.problems.join('; ')} | ${v} | ${r.hosts.join(', ')} |`);
     }

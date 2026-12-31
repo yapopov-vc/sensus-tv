@@ -17,6 +17,8 @@ Item {
     signal addTapped()
     signal packTapped(string packId)
     signal removeTapped(string sourceId)
+    // Opening the tab must show the installed sources, not a leftover scroll position.
+    onVisibleChanged: if (visible) list.positionViewAtBeginning()
 
     SensusButton {
         id: addSource
@@ -55,7 +57,7 @@ Item {
         }
         delegate: Rectangle {
             width: list.width
-            height: Theme.row
+            height: (model.title.length > 22 || model.detail.length > 28) ? 196 : Theme.row
             color: "transparent"
             Column {
                 anchors.left: parent.left
@@ -67,6 +69,8 @@ Item {
                 Text {
                     width: parent.width
                     text: model.title
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
                     elide: Text.ElideRight
                     color: Theme.text
                     font.family: Theme.font
@@ -75,6 +79,8 @@ Item {
                 Text {
                     width: parent.width
                     text: model.detail
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 4
                     elide: Text.ElideRight
                     color: Theme.textDim
                     font.family: Theme.font

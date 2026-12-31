@@ -19,7 +19,7 @@ Rectangle {
     signal playPause()
     signal toggleFavorite()
     signal expand()
-    height: bar.testBadge && bar.programme === "Переход не удался" ? 120 : 96
+    height: bar.programme === "Переход не удался" ? 120 : 96
     color: Theme.bgRaised
 
     SensusButton {
@@ -63,17 +63,8 @@ Rectangle {
         }
         Text {
             width: parent.width
-            visible: bar.testBadge
-            text: "ТЕСТ: видео без учёта движения"
-            wrapMode: Text.Wrap
-            color: "#ff5fd2"
-            font.family: Theme.font
-            font.pixelSize: Theme.sizeTiny
-        }
-        Text {
-            width: parent.width
             text: bar.programme
-            visible: text !== "" && (!bar.testBadge || bar.programme === "Переход не удался")
+            visible: text !== ""
             elide: Text.ElideRight
             color: Theme.textDim
             font.family: Theme.font
@@ -88,7 +79,7 @@ Rectangle {
         spacing: 8
         SensusButton { visible: !bar.compact; width: 88; flat: true; label: "Избр."; pixels: Theme.sizeTiny; onTapped: bar.toggleFavorite() }
         SensusButton { objectName: "prev"; visible: !bar.film; width: 88; label: "Пред."; pixels: Theme.sizeTiny; onTapped: bar.previous() }
-        SensusButton { objectName: "playPause"; width: bar.paused ? 168 : 96; label: bar.paused ? "Продолжить" : "Пауза"; pixels: Theme.sizeTiny; onTapped: bar.playPause() }
+        SensusButton { objectName: "playPause"; visible: !bar.film || bar.compact; width: bar.paused ? 168 : 96; label: bar.paused ? "Продолжить" : "Пауза"; pixels: Theme.sizeTiny; onTapped: bar.playPause() }
         SensusButton { objectName: "next"; visible: !bar.film; width: 88; label: "След."; pixels: Theme.sizeTiny; onTapped: bar.next() }
     }
     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.line }

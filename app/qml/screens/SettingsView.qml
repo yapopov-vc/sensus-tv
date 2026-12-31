@@ -9,10 +9,7 @@ Flickable {
     property string version: ""
     property bool revealed: false
     property bool testOverride: false
-    property int maxHeight: 720
-    property var maxHeights: [480, 576, 720, 1080]
     signal revealTest()
-    signal maxHeightPicked(int picked)
     signal testOverrideToggled()
     signal diagnosticsTapped()
 
@@ -47,50 +44,6 @@ Flickable {
                 font.pixelSize: 48
             }
             MouseArea { id: diagArea; anchors.fill: parent; onClicked: view.diagnosticsTapped() }
-            Rectangle { anchors.bottom: parent.bottom; x: Theme.pad; width: parent.width - 2 * Theme.pad; height: 1; color: Theme.line }
-        }
-
-        Item {
-            objectName: "maxHeight"
-            width: parent.width
-            height: 118
-            Column {
-                x: Theme.pad
-                y: 8
-                width: parent.width - 2 * Theme.pad
-                spacing: 2
-                Text { text: "Максимальное разрешение"; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.sizeBody }
-                Text {
-                    width: parent.width
-                    text: "Экран показывает видео в 748×421. 1080p пока не проверено в машине."
-                    elide: Text.ElideRight
-                    color: Theme.textDim; font.family: Theme.font; font.pixelSize: Theme.sizeTiny
-                }
-            }
-            Row {
-                x: Theme.pad
-                y: 64
-                width: parent.width - 2 * Theme.pad
-                spacing: 8
-                Repeater {
-                    model: view.maxHeights
-                    Rectangle {
-                        objectName: "maxHeight" + modelData
-                        width: (parent.width - 3 * 8) / 4
-                        height: 48
-                        radius: 24
-                        color: modelData === view.maxHeight ? Theme.accent : (pickArea.pressed ? Theme.bgPressed : Theme.surface)
-                        Text {
-                            anchors.centerIn: parent
-                            text: modelData + "p"
-                            color: Theme.text
-                            font.family: Theme.font
-                            font.pixelSize: Theme.sizeSmall
-                        }
-                        MouseArea { id: pickArea; anchors.fill: parent; onClicked: view.maxHeightPicked(modelData) }
-                    }
-                }
-            }
             Rectangle { anchors.bottom: parent.bottom; x: Theme.pad; width: parent.width - 2 * Theme.pad; height: 1; color: Theme.line }
         }
 

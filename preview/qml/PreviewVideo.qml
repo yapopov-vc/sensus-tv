@@ -8,11 +8,21 @@ Item {
     id: backend
     property bool showPicture: false
     readonly property string playerState: {
-        if (player.error !== MediaPlayer.NoError) return "error";
-        if (player.playbackState === MediaPlayer.PausedState) return "paused";
-        if (player.playbackState === MediaPlayer.PlayingState)
-            return player.status === MediaPlayer.InvalidMedia ? "error" : "playing";
-        return player.source.toString() === "" ? "idle" : "loading";
+        if (player.error !== MediaPlayer.NoError || player.status === MediaPlayer.InvalidMedia)
+            return "error";
+        if (player.source.toString() === "")
+            return "idle";
+        if (player.playbackState === MediaPlayer.PausedState)
+            return "paused";
+        if (player.playbackState === MediaPlayer.PlayingState) {
+            if (player.status === MediaPlayer.LoadingMedia || player.status === MediaPlayer.BufferingMedia || player.status === MediaPlayer.StalledMedia)
+                return "loading";
+            // A remote MP4 reports Playing before the index is read. Duration and position stay 0.
+            if (player.duration <= 0 && !player.seekable && player.position <= 0)
+                return "loading";
+            return "playing";
+        }
+        return "loading";
     }
 
     function play(url) {
@@ -42,7 +52,7 @@ Item {
     VideoOutput {
         anchors.fill: parent
         source: player
-        visible: backend.showPicture
+        visible: backend.showPicture && backend.playerState !== "error"
         fillMode: VideoOutput.PreserveAspectFit
     }
 }
