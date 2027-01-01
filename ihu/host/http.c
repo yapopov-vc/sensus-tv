@@ -168,33 +168,45 @@ static int connect_to(http *h, const server *s)
   h->at = *s; h->in_at = h->in_n = 0; h->reused = 0;
   if (s->tls && s->check) { load_roots(); if (!root_count) { str_copy(h->err, sizeof h->err, "The app's certificate list is missing. Please reinstall the app."); return 0; } }
   fmt(url, sizeof url, "%s://%s:%d/", s->tls ? "https" : "http", s->host, s->port);
-  if ((h->sock = os_connect(s->host, s->port, url, h->stop, h->err, sizeof h->err)) < 0) return 0;
-  h->open = 1;
-  if (!s->tls) return 1;
-  if (!h->t && !(h->t = os_alloc(sizeof *h->t))) { http_close(h); return 0; }
-  tls *t = h->t;
-  u8 seed[32];
-  u32 days, secs;
-  br_ssl_client_init_full(&t->cc, &t->full, roots, root_count);
-  os_date(&days, &secs);
-  br_x509_minimal_set_time(&t->full, days, secs);
-  if (!s->check) { t->any = &any_class; br_ssl_engine_set_x509(&t->cc.eng, &t->any); }
-  /* the table-based AES: several times as fast as the constant-time one, and nobody can time it here */
-  br_ssl_engine_set_aes_ctr(&t->cc.eng, &br_aes_big_ctr_vtable);
-  br_ssl_engine_set_aes_cbc(&t->cc.eng, &br_aes_big_cbcenc_vtable, &br_aes_big_cbcdec_vtable);
-  br_ssl_engine_set_buffer(&t->cc.eng, t->io, sizeof t->io, 1);
-  os_random(seed, sizeof seed);
-  br_ssl_engine_inject_entropy(&t->cc.eng, seed, sizeof seed);
-  u32 began = os_ticks();
-  if (!br_ssl_client_reset(&t->cc, s->host, 0) || tls_until(h, BR_SSL_SENDAPP, WAIT) != 1) {
-    int e = br_ssl_engine_last_error(&t->cc.eng);
-    os_log("[net] TLS failed, error %d", e);
-    fmt(h->err, sizeof h->err, "%s", tls_words(e));
+  int skip = 0, used = 0;
+  char tls_err[200];
+  tls_err[0] = 0;
+  for (;;) {
     http_close(h);
-    return 0;
+    if ((h->sock = os_connect(s->host, s->port, url, h->stop, h->err, sizeof h->err, skip, &used)) < 0) {
+      if (tls_err[0]) str_copy(h->err, sizeof h->err, tls_err);
+      return 0;
+    }
+    h->open = 1;
+    if (!s->tls) return 1;
+    if (!h->t && !(h->t = os_alloc(sizeof *h->t))) { http_close(h); return 0; }
+    tls *t = h->t;
+    u8 seed[32];
+    u32 days, secs;
+    br_ssl_client_init_full(&t->cc, &t->full, roots, root_count);
+    os_date(&days, &secs);
+    br_x509_minimal_set_time(&t->full, days, secs);
+    if (!s->check) { t->any = &any_class; br_ssl_engine_set_x509(&t->cc.eng, &t->any); }
+    /* the table-based AES: several times as fast as the constant-time one, and nobody can time it here */
+    br_ssl_engine_set_aes_ctr(&t->cc.eng, &br_aes_big_ctr_vtable);
+    br_ssl_engine_set_aes_cbc(&t->cc.eng, &br_aes_big_cbcenc_vtable, &br_aes_big_cbcdec_vtable);
+    br_ssl_engine_set_buffer(&t->cc.eng, t->io, sizeof t->io, 1);
+    os_random(seed, sizeof seed);
+    br_ssl_engine_inject_entropy(&t->cc.eng, seed, sizeof seed);
+    u32 began = os_ticks();
+    if (!br_ssl_client_reset(&t->cc, s->host, 0) || tls_until(h, BR_SSL_SENDAPP, WAIT) != 1) {
+      int e = br_ssl_engine_last_error(&t->cc.eng);
+      os_log("[net] TLS failed, error %d, address %d", e, used + 1);
+      fmt(tls_err, sizeof tls_err, "%s (%d)", tls_words(e), e);
+      str_copy(h->err, sizeof h->err, tls_err);
+      http_close(h);
+      skip = used + 1;
+      if (h->stop && *h->stop) return 0;
+      continue;
+    }
+    os_log("[net] secure connection after %u ms, certificate %s", os_ticks() - began, s->check ? "checked" : "not checked");
+    return 1;
   }
-  os_log("[net] secure connection after %u ms, certificate %s", os_ticks() - began, s->check ? "checked" : "not checked");
-  return 1;
 }
 
 /* ---- the answer ---- */

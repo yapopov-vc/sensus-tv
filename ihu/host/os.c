@@ -341,7 +341,7 @@ static int wait_for(u32 s, int write, u32 ms)          /* 1 ready, 0 nothing yet
   if (r <= 0) return r;
   return a.count ? 1 : -1;
 }
-int os_connect(const char *host, int port, const char *url, const volatile int *stop, char *why, int cap)
+int os_connect(const char *host, int port, const char *url, const volatile int *stop, char *why, int cap, int skip, int *used)
 {
   static volatile int once;
   u32 ip[6];
@@ -356,7 +356,8 @@ int os_connect(const char *host, int port, const char *url, const volatile int *
     Sleep(400);
     count = find(host, ip, stop, &e);
   }
-  for (int i = 0; i < count && !(stop && *stop); i++) {
+  if (skip < 0) skip = 0;
+  for (int i = skip; i < count && !(stop && *stop); i++) {
     address a = { 2, (WORD)((port & 255) << 8 | port >> 8), ip[i], { 0, 0 } };
     u32 s = n.socket(2, 1, 6), on = 1, off = 0;
     if (s == NONE) { e = n.error(); continue; }
@@ -368,7 +369,13 @@ int os_connect(const char *host, int port, const char *url, const volatile int *
       e = r > 0 ? 0 : -2;
       if (r < 0) { int size = sizeof e; if (n.get_option(s, 0xFFFF, 0x1007, &e, &size) || !e) e = 10061; }
     }
-    if (!e) { n.ioctl(s, (long)FIONBIO, &off); LOG("[net] connected, port %d", port); return (int)s; }
+    /* Writable after a non-blocking connect is not success: a refused address is writable too. */
+    if (!e) {
+      int size = sizeof e, err = 0;
+      if (n.get_option(s, 0xFFFF, 0x1007, &err, &size)) err = n.error();
+      if (err) e = err;
+    }
+    if (!e) { n.ioctl(s, (long)FIONBIO, &off); LOG("[net] connected, port %d", port); if (used) *used = i; return (int)s; }
     n.close(s);
     LOG("[net] address %d of %d: error %d", i + 1, count, e);
   }
@@ -389,6 +396,7 @@ int os_recv(int s, u8 *p, u32 most, u32 ms)
   if (!r) return -2;
   if (r < 0) return -1;
   r = n.recv((u32)s, p, (int)most, 0);
-  return r < 0 ? -1 : r;
+  if (r < 0) return n.error() == 10035 ? -2 : -1;
+  return r;
 }
 void os_close(int s) { n.close((u32)s); quiet = GetTickCount(); __atomic_sub_fetch(&users, 1, __ATOMIC_ACQ_REL); }

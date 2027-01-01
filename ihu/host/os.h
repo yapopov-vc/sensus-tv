@@ -21,7 +21,7 @@ u8 *os_load(const char *name, u32 *n);                 /* "content/x": from the 
 int os_save(const char *name, const void *p, u32 n);
 
 /* TCP. url: "https://host:port/", for the unit's leave to go there */
-int os_connect(const char *host, int port, const char *url, const volatile int *stop, char *why, int cap);      /* below 0: why */
+int os_connect(const char *host, int port, const char *url, const volatile int *stop, char *why, int cap, int skip, int *used);      /* skip: start at that address; used: index that connected; below 0: why */
 int os_send(int s, const u8 *p, u32 n);                /* all of it: 0, else -1 */
 int os_recv(int s, u8 *p, u32 n, u32 ms);              /* bytes, 0 closed, -1 broken, -2 nothing within that time */
 void os_close(int s);
