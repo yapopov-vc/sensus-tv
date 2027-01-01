@@ -35,6 +35,7 @@ Item {
     property string fetched: ""             // reply to wantsFetch/wantsFile: {id, status, url, text, error}
     property string usb: ""                 // {present, files: [{path, name, folder, size}]}
     property string relay: ""               // {state, link, base, payload, error}
+    property string logSend: ""             // {state, code, page, error, now, before}
     property string playerState: "idle"     // when the native player is used: idle|loading|playing|paused|error
     property string steeringKey: ""         // "next" | "previous" | "playpause", with steeringSerial
     property int steeringSerial: 0
@@ -53,6 +54,8 @@ Item {
     signal wantsUsbScan()
     signal wantsRelay(string relayBase, string pageUrl)
     signal cancelRelay()
+    signal wantsSendLogs()
+    signal cancelSendLogs()
     signal wantsPlay(string url)
     signal wantsMaxHeight(int height)
     signal wantsVariant(int width, int height, int bandwidth)
@@ -107,6 +110,7 @@ Item {
     property var callbacks: ({})
     property var usbInfo: ({ present: false, files: [] })
     property var relayInfo: ({ state: "idle" })
+    property var logSendInfo: ({ state: "idle" })
     property int tuneToken: 0
     property string quality: ""
     property int chosenBandwidth: 0
@@ -211,6 +215,9 @@ Item {
         try { relayInfo = JSON.parse(relay); } catch (e) { relayInfo = { state: "error", error: "?" }; }
         if (relayInfo.state === "received")
             receivedFromPhone(relayInfo.payload);
+    }
+    onLogSendChanged: {
+        try { logSendInfo = JSON.parse(logSend); } catch (e) { logSendInfo = { state: "error", error: "?" }; }
     }
 
     // ---- sources and channels --------------------------------------------------------------
@@ -579,6 +586,12 @@ Item {
             relayInfo = { state: "idle" };
             wantsRelay(model.relay || Sources.DEFAULT_RELAY, addPageUrl);
         }
+        if (p === "logs") {
+            if (watching)
+                leaveWatch();
+            logSendInfo = { state: "sending" };
+            wantsSendLogs();
+        }
     }
 
     // Text from a hardware keyboard (desktop preview); on the unit only the on-screen keyboard types.
@@ -592,12 +605,15 @@ Item {
     function closePages() {
         if (page === "phone")
             cancelRelay();
+        if (page === "logs")
+            cancelSendLogs();
         page = "";
         candidate = null;
     }
 
     function pageBack() {
         if (page === "add") closePages();
+        else if (page === "logs") { cancelSendLogs(); page = ""; }
         else { if (page === "phone") cancelRelay(); candidate = null; page = "add"; }
     }
 
@@ -1246,6 +1262,7 @@ Item {
                 onRevealTest: root.testRevealed = true
                 onTestOverrideToggled: root.setTestOverride(!root.testOverride)
                 onDiagnosticsTapped: root.openPage("diagnostics")
+                onSendLogsTapped: root.openPage("logs")
             }
         }
 
@@ -1311,6 +1328,17 @@ Item {
             onBack: root.pageBack()
             onAdd: root.addCandidate()
             onRetry: root.openPage("phone")
+        }
+        LogsPage {
+            objectName: "logsPage"
+            z: 4
+            y: Theme.shade
+            width: parent.width
+            height: parent.height - Theme.shade
+            visible: root.page === "logs"
+            send: root.logSendInfo
+            onBack: root.pageBack()
+            onAgain: root.openPage("logs")
         }
 
         Item {

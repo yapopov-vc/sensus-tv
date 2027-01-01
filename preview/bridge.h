@@ -44,6 +44,8 @@ private slots:
     void scanUsb();
     void startRelay(const QString &relayBase, const QString &pageUrl);
     void cancelRelay();
+    void sendLogs();
+    void cancelSendLogs();
     void save(const QString &json);
     void videoPlace(int x, int y, int w, int h, int picture);
     void appLog(const QString &line);
@@ -51,6 +53,7 @@ private slots:
 private:
     void reply(int id, int status, const QString &url, const QString &text, const QString &error = QString());
     void setRelay(const QString &state, const QString &extra = QString());
+    void setLogSend(const QString &json);
     void relayReceived(QNetworkReply *reply);
     void relayWait();
 
@@ -59,6 +62,7 @@ private:
     QQuickWindow *m_window = nullptr;
     QNetworkAccessManager *m_net;
     QPointer<QNetworkReply> m_relayReply;
+    QPointer<QNetworkReply> m_logReply;
     QByteArray m_relayKey;
     QString m_relayName, m_relayBase, m_relayLink;
     int m_shots = 0;

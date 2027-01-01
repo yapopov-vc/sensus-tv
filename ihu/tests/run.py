@@ -180,6 +180,27 @@ def fetch():
     return bad + ['the missing one is not told as 404'] * ('main.qml gets fetched {"id":5,"status":404' not in log)
 
 
+def logs_send():
+    """the previous log stays as it was; the send reads both files and stops when no receiver is set"""
+    marker = b'planted-before-log\n'
+    def plant(root):
+        installed(root)
+        folder = root / 'HDD3/homebrew/logs/SensusTV'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'view.log').write_bytes(marker)
+    log, bad, root = app.unit('sendlogs', '--state 0.3,4 --signal 1,wantsSendLogs --exit-after 4', before=plant)
+    before = root / 'HDD3/homebrew/logs/SensusTV/view.1.log'
+    if not before.exists() or before.read_bytes() != marker:
+        bad.append('view.1.log is not the log that was there before this run')
+    if '[logs] read view.log ' not in log or 'view.1.log 19 bytes' not in log:
+        bad.append('the two log files were not read')
+    if 'адрес приёмника ещё не задан' not in log:
+        bad.append('the send did not stop without a receiver')
+    if 'main.qml gets logSend {"state":"error"' not in log:
+        bad.append('the page was not told that the send stopped')
+    return bad
+
+
 def relay():
     """a playlist from the phone: the link for the QR code, the relay, AES-256-GCM, the payload to the page"""
     import base64
@@ -247,7 +268,7 @@ def pictures():
 def page():
     p = app.page()
     if p.bad: return p.result()
-    p.hear('saved', 'wantsPlay', 'wantsFetch', 'wantsUsbScan', 'logLine')
+    p.hear('saved', 'wantsPlay', 'wantsFetch', 'wantsUsbScan', 'logLine', 'wantsSendLogs')
     catalog = (app.pkg / 'qml/sources.json').read_text()
     p.set('catalogText', catalog)
     p.place(10, 56, 748, 856, 1)
@@ -272,6 +293,11 @@ def page():
     p.set('tab', 4)                                    # the tabs come from a Repeater: findChild does not see them
     p.set('testRevealed', True)
     p.shot('settings')
+    p.tap('sendLogs')
+    p.expect('the log page', p.get('page'), 'logs')
+    p.expect('asked to send the logs', [t[0] for t in p.told if t[0] == 'wantsSendLogs'][:1], ['wantsSendLogs'])
+    p.shot('logs')
+    p.set('page', '')
     p.tap('diagnostics')
     p.expect('the diagnostics page', p.get('page'), 'diagnostics')
     p.shot('diagnostics')
@@ -283,7 +309,7 @@ def page():
 
 results = app.together({'car': car, 'car-30': car_30, 'kept': kept, 'usb': usb})
 server()
-results.update(app.together({'player': player, 'no-picture': no_picture, 'fetch': fetch, 'relay': relay}))
+results.update(app.together({'player': player, 'no-picture': no_picture, 'fetch': fetch, 'relay': relay, 'sendlogs': logs_send}))
 results.update(app.usual())
 if not app.only or 'pictures' in app.only: results['pictures'] = pictures()
 if not app.only or 'page' in app.only: results['page'] = page()     # last and here: Qt wants the first thread

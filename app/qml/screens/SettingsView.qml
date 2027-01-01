@@ -12,6 +12,7 @@ Flickable {
     signal revealTest()
     signal testOverrideToggled()
     signal diagnosticsTapped()
+    signal sendLogsTapped()
 
     contentHeight: column.height
     clip: true
@@ -44,6 +45,33 @@ Flickable {
                 font.pixelSize: 48
             }
             MouseArea { id: diagArea; anchors.fill: parent; onClicked: view.diagnosticsTapped() }
+            Rectangle { anchors.bottom: parent.bottom; x: Theme.pad; width: parent.width - 2 * Theme.pad; height: 1; color: Theme.line }
+        }
+
+        Rectangle {
+            objectName: "sendLogs"
+            width: parent.width
+            height: 80
+            color: logsArea.pressed ? Theme.bgPressed : "transparent"
+            Column {
+                anchors.left: parent.left
+                anchors.leftMargin: Theme.pad
+                anchors.right: logsChevron.left
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 2
+                Text { width: parent.width; text: "Отправить логи"; color: Theme.text; font.family: Theme.font; font.pixelSize: Theme.sizeBody }
+                Text { width: parent.width; text: "view.log и view.1.log, на стоянке и без просмотра"; elide: Text.ElideRight; color: Theme.textDim; font.family: Theme.font; font.pixelSize: Theme.sizeTiny }
+            }
+            Text {
+                id: logsChevron
+                anchors.right: parent.right
+                anchors.rightMargin: Theme.pad
+                anchors.verticalCenter: parent.verticalCenter
+                text: "\u203a"
+                color: Theme.textDim
+                font.pixelSize: 48
+            }
+            MouseArea { id: logsArea; anchors.fill: parent; onClicked: view.sendLogsTapped() }
             Rectangle { anchors.bottom: parent.bottom; x: Theme.pad; width: parent.width - 2 * Theme.pad; height: 1; color: Theme.line }
         }
 

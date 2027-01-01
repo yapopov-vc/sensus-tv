@@ -9,6 +9,7 @@
 #include "tv.h"
 #include "player.h"
 #include "net.h"
+#include "logs.h"
 #include "os.h"
 
 enum { MAX_FILE = 4 * 1024 * 1024, PATH = 320 };
@@ -468,6 +469,34 @@ void tv_log(const wchar_t *text, int n)
   ihu_log(L"%s", line);
 }
 
+void tv_send_logs(void) { logs_send(); }
+void tv_send_logs_cancel(void) { logs_cancel(); }
+
+static int logs_told = -1;
+static char logs_code_told[16];
+static void logs_tell(void)
+{
+  const char *code, *page, *err;
+  u32 now_n, before_n;
+  int state = logs_state(&code, &page, &err, &now_n, &before_n);
+  if (state == logs_told && str_eq(code, logs_code_told)) return;
+  logs_told = state;
+  str_copy(logs_code_told, sizeof logs_code_told, code);
+  if (state == LOGS_IDLE) return;
+  Buf b = { 0, 0, 0 };
+  wchar_t w[200];
+  int k;
+  puts_(&b, state == LOGS_SENDING ? L"{\"state\":\"sending\"" : state == LOGS_SENT ? L"{\"state\":\"sent\"" : L"{\"state\":\"error\"");
+  k = utf8(code, (int)strlen(code), w); if (k < 0) k = 0; puts_(&b, L",\"code\":"); put_json(&b, w, k);
+  k = utf8(page, (int)strlen(page), w); if (k < 0) k = 0; puts_(&b, L",\"page\":"); put_json(&b, w, k);
+  k = utf8(err, (int)strlen(err), w); if (k < 0) k = 0; puts_(&b, L",\"error\":"); put_json(&b, w, k);
+  puts_(&b, L",\"now\":"); put_int(&b, (int)now_n);
+  puts_(&b, L",\"before\":"); put_int(&b, (int)before_n);
+  puts_(&b, L"}");
+  if (b.p) tile_set_text("logSend", b.p, b.n);
+  done(&b);
+}
+
 /* ---- moments ---- */
 
 static int told_state = -1, told_level = -2, told_restricted = -2, told_reports = -1, told_heard = -1;
@@ -537,6 +566,7 @@ void on_beat(void)
   permit_beat();
   fetch_replies();
   relay_tell();
+  logs_tell();
   player_watch();
   player_tell();
 }

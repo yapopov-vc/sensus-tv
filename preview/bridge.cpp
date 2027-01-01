@@ -39,6 +39,8 @@ void Bridge::attach(QQuickItem *app)
     connect(app, SIGNAL(wantsUsbScan()), this, SLOT(scanUsb()));
     connect(app, SIGNAL(wantsRelay(QString,QString)), this, SLOT(startRelay(QString,QString)));
     connect(app, SIGNAL(cancelRelay()), this, SLOT(cancelRelay()));
+    connect(app, SIGNAL(wantsSendLogs()), this, SLOT(sendLogs()));
+    connect(app, SIGNAL(cancelSendLogs()), this, SLOT(cancelSendLogs()));
     connect(app, SIGNAL(saved(QString)), this, SLOT(save(QString)));
     connect(app, SIGNAL(videoPlace(int,int,int,int,int)), this, SLOT(videoPlace(int,int,int,int,int)));
     connect(app, SIGNAL(logLine(QString)), this, SLOT(appLog(QString)));
@@ -266,6 +268,86 @@ void Bridge::relayReceived(QNetworkReply *r)
     }
     log(QStringLiteral("[relay] received %1 bytes").arg(plain.size()));
     setRelay("received", QString::fromUtf8(plain));
+}
+
+void Bridge::setLogSend(const QString &json)
+{
+    if (m_app)
+        m_app->setProperty("logSend", json);
+}
+
+void Bridge::cancelSendLogs()
+{
+    if (m_logReply) {
+        QNetworkReply *r = m_logReply;
+        m_logReply = nullptr;
+        r->abort();
+        r->deleteLater();
+    }
+}
+
+void Bridge::sendLogs()
+{
+    cancelSendLogs();
+    const QString receiver = qEnvironmentVariable("SENSUS_LOG_RECEIVER");
+    const QString dir = qEnvironmentVariable("SENSUS_LOG_DIR");
+    auto readOne = [](const QString &path) {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly))
+            return QByteArray();
+        return f.readAll();
+    };
+    QByteArray now = dir.isEmpty() ? QByteArray() : readOne(dir + "/view.log");
+    QByteArray before = dir.isEmpty() ? QByteArray() : readOne(dir + "/view.1.log");
+    if (now.isEmpty() && before.isEmpty()) {
+        setLogSend(QStringLiteral("{\"state\":\"error\",\"error\":\"файлов view.log и view.1.log нет\",\"code\":\"\",\"page\":\"\",\"now\":0,\"before\":0}"));
+        return;
+    }
+    if (receiver.isEmpty()) {
+        setLogSend(QStringLiteral("{\"state\":\"error\",\"error\":\"адрес приёмника ещё не задан\",\"code\":\"\",\"page\":\"\",\"now\":%1,\"before\":%2}")
+                       .arg(now.size()).arg(before.size()));
+        return;
+    }
+    auto put32 = [](QByteArray *out, quint32 n) {
+        out->append(char((n >> 24) & 255));
+        out->append(char((n >> 16) & 255));
+        out->append(char((n >> 8) & 255));
+        out->append(char(n & 255));
+    };
+    QByteArray body;
+    body.append("STV1", 4);
+    put32(&body, quint32(now.size()));
+    body.append(now);
+    put32(&body, quint32(before.size()));
+    body.append(before);
+    setLogSend(QStringLiteral("{\"state\":\"sending\",\"code\":\"\",\"page\":\"\",\"error\":\"\",\"now\":%1,\"before\":%2}")
+                   .arg(now.size()).arg(before.size()));
+    QNetworkRequest request{QUrl(receiver + "/api/logs")};
+    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/octet-stream"));
+    request.setHeader(QNetworkRequest::UserAgentHeader, kUserAgent);
+    QNetworkReply *r = m_net->post(request, body);
+    m_logReply = r;
+    const int nowN = now.size(), beforeN = before.size();
+    connect(r, &QNetworkReply::finished, this, [this, r, receiver, nowN, beforeN]() {
+        if (m_logReply != r)
+            return;
+        m_logReply = nullptr;
+        r->deleteLater();
+        if (r->error() != QNetworkReply::NoError) {
+            QJsonObject bad{{"state", "error"}, {"error", r->errorString()}, {"code", ""}, {"page", receiver}, {"now", nowN}, {"before", beforeN}};
+            setLogSend(QString::fromUtf8(QJsonDocument(bad).toJson(QJsonDocument::Compact)));
+            return;
+        }
+        const QJsonObject o = QJsonDocument::fromJson(r->readAll()).object();
+        const QString code = o.value("code").toString();
+        if (code.isEmpty()) {
+            setLogSend(QStringLiteral("{\"state\":\"error\",\"error\":\"приёмник не вернул код\",\"code\":\"\",\"page\":\"\",\"now\":0,\"before\":0}"));
+            return;
+        }
+        QJsonObject out{{"state", "sent"}, {"code", code}, {"page", receiver}, {"error", ""}, {"now", nowN}, {"before", beforeN}};
+        setLogSend(QString::fromUtf8(QJsonDocument(out).toJson(QJsonDocument::Compact)));
+        log(QStringLiteral("[logs] preview sent, code %1").arg(code));
+    });
 }
 
 void Bridge::save(const QString &json)

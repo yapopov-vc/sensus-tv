@@ -14,3 +14,5 @@ wantsPause(int)                 tv_pause
 wantsSeek(int)                  tv_seek
 videoPlace(int,int,int,int,int) tv_video_place
 logLine(QString)                tv_log
+wantsSendLogs()                 tv_send_logs
+cancelSendLogs()                tv_send_logs_cancel

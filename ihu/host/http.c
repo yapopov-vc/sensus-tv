@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * From Senstream (mackattack3k), core/http.c; GPL-3.0. Changed: the User-Agent. */
+ * From Senstream (mackattack3k), core/http.c; GPL-3.0. Changed: the User-Agent, and a POST whose body is not a C string. */
 /* http.c - see http.h */
 #include "http.h"
 #include "bearssl.h"
@@ -215,19 +215,22 @@ static int line(http *h, char *to, int cap)            /* its length, of which w
   return n;
 }
 
-static int try_once(http *h, const char *method, const char *path, const char *headers, const char *body)
+static int try_once(http *h, const char *method, const char *path, const char *headers, const char *type, const u8 *body, u32 body_n)
 {
   char l[300];
   int status, n;
-  u32 size = (u32)(strlen(path) + strlen(headers) + (body ? strlen(body) : 0)) + 700;
+  u32 size = (u32)(strlen(path) + strlen(headers) + body_n) + 700;
   char *q = os_alloc(size);
   if (!q) return -1;
   n = fmt(q, (int)size, "%s %s%s HTTP/1.1\r\nHost: %s", method, h->at.base, path, h->at.host);
   if (h->at.port != (h->at.tls ? 443 : 80)) n += fmt(q + n, (int)size - n, ":%d", h->at.port);
   n += fmt(q + n, (int)size - n, "\r\nUser-Agent: SensusTV\r\nAccept: */*\r\n%s", headers);
-  if (body) n += fmt(q + n, (int)size - n, "Content-Type: application/json\r\n");
-  if (body || method[0] == 'P') n += fmt(q + n, (int)size - n, "Content-Length: %u\r\n", body ? (u32)strlen(body) : 0u);
-  n += fmt(q + n, (int)size - n, "\r\n%s", body ? body : "");
+  if (body) n += fmt(q + n, (int)size - n, "Content-Type: %s\r\n", type && type[0] ? type : "application/octet-stream");
+  if (body || method[0] == 'P') n += fmt(q + n, (int)size - n, "Content-Length: %u\r\n", body ? body_n : 0u);
+  n += fmt(q + n, (int)size - n, "\r\n");
+  if (n < 0 || (u32)n + body_n + 1 > size) { os_free(q); return -1; }
+  if (body && body_n) { memcpy(q + n, body, body_n); n += (int)body_n; }
+  q[n] = 0;
   int e = raw_write(h, q, (u32)n);
   os_free(q);
   if (e || line(h, l, sizeof l) < 12 || str_find(l, "HTTP/1.")) return -1;
@@ -267,14 +270,14 @@ static void tell(const char *method, const char *path, int status, u32 ms, int f
   else os_log("[http] %s %s: %d after %u ms%s", method, t, status, ms, fresh ? ", new connection" : "");
 }
 
-static int ask_it(http *h, const server *s, const char *method, const char *path, const char *headers, const char *body, int *fresh)
+static int ask_it(http *h, const server *s, const char *method, const char *path, const char *headers, const char *type, const u8 *body, u32 body_n, int *fresh)
 {
   h->err[0] = 0;
   if (h->open && h->how != ENDED) http_close(h);
   int same = h->open && h->at.port == s->port && h->at.tls == s->tls && h->at.check == s->check && str_eq(h->at.host, s->host) && str_eq(h->at.base, s->base);
   for (int round = same ? 0 : 1; round < 2; round++) { /* a connection that was kept may have been closed by the server meanwhile */
     if (round) { *fresh = 1; if (!connect_to(h, s)) return -1; }
-    int status = try_once(h, method, path, headers, body);
+    int status = try_once(h, method, path, headers, type, body, body_n);
     if (status >= 0) return status;
     http_close(h);
     if (h->stop && *h->stop) break;
@@ -285,7 +288,14 @@ static int ask_it(http *h, const server *s, const char *method, const char *path
 int http_ask(http *h, const server *s, const char *method, const char *path, const char *headers, const char *body)
 {
   u32 t = os_ticks();
-  int fresh = 0, status = ask_it(h, s, method, path, headers, body, &fresh);
+  int fresh = 0, status = ask_it(h, s, method, path, headers, "application/json", (const u8 *)body, body ? (u32)strlen(body) : 0, &fresh);
+  tell(method, path, status, os_ticks() - t, fresh);
+  return status;
+}
+int http_send(http *h, const server *s, const char *method, const char *path, const char *headers, const char *type, const u8 *body, u32 body_n)
+{
+  u32 t = os_ticks();
+  int fresh = 0, status = ask_it(h, s, method, path, headers, type, body, body_n, &fresh);
   tell(method, path, status, os_ticks() - t, fresh);
   return status;
 }

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * From Senstream (mackattack3k), core/http.h; GPL-3.0. Unchanged. */
+ * From Senstream (mackattack3k), core/http.h; GPL-3.0. Changed: http_send, a body with its own length. */
 /* http.h - a small HTTP/1.1 client, plain or with TLS 1.2 (BearSSL). One connection each, kept open between requests. */
 #pragma once
 #include "os.h"
@@ -10,6 +10,8 @@ typedef struct http http;
 http *http_new(const volatile int *stop);              /* *stop not 0: give up */
 /* sends it and reads the answer's head. The status, or -1: http_error. body 0: none */
 int http_ask(http *h, const server *s, const char *method, const char *path, const char *headers, const char *body);
+/* like http_ask, but the body is body_n bytes and may hold any byte, including 0 */
+int http_send(http *h, const server *s, const char *method, const char *path, const char *headers, const char *type, const u8 *body, u32 body_n);
 int http_read(http *h, u8 *p, u32 n, u32 ms);          /* bytes, 0 at the end, -1 broken off, -2 nothing within that time */
 void http_done(http *h);                               /* the connection stays open if everything has been read */
 void http_close(http *h);
