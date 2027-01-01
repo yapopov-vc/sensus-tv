@@ -21,6 +21,8 @@ enum { URL_MOST = 1024, PLAYLIST_MOST = 512 * 1024, SEGMENTS = 128, READ = 16384
 
 volatile int player_state;
 volatile int player_busy;                              /* the player thread is still inside a session */
+volatile int player_leaving_host;                      /* a channel change: the previous host is not left yet */
+int player_leaving(void) { return player_leaving_host; }
 static lock lk;
 static char want_url[URL_MOST], trouble[160], step[80];
 static volatile int want_seq, stop_now, picture_on, play_count, paused;
@@ -113,6 +115,7 @@ static int attr_int(const char *l, const char *key)
 
 /* the variant for the picture frame: the largest H.264 that fits inside the frame.
  * If none fits, the smallest H.264 the decoder can open; the picture is scaled into the frame.
+ * A 1920×1080 stream is not chosen when the playlist offers a smaller H.264 for this frame.
  * The page usually chooses first and passes the media playlist. */
 static int choose(const char *text, const char *base, char *out, int cap)
 {
@@ -279,6 +282,12 @@ static void got_video(void *ctx, const u8 *p, u32 n, u32 ms)
   /* the sound is not waited on. A full queue does not drop one picture from the chain: skip to the next key and start again */
   {
     int key = has_key(p, n);
+    /* 1024×576 filled the queue of 64 while the sound ring still held pictures. Wait for the
+     * decoder to take some, as long as the sound already has a buffer. The sound is not slowed. */
+    if (!film_session && sound_waiting() > 250) {
+      u32 room_from = GetTickCount();
+      while (frames_queued() >= 48 && GetTickCount() - room_from < 400 && !stopped(session_seq)) Sleep(5);
+    }
     if (seek_key) {
       if (!key) {
         video_drops++;
@@ -407,7 +416,7 @@ static int read_segment(http *h, const char *url, int seq)
       /* A channel change on the car got 200 for the first segment and then stayed silent.
        * Россия 1 did the same on a later car log: the segment answered 200 and the body
        * did not finish. Eight seconds without a byte is enough to give that segment up. */
-      if (GetTickCount() - began > 8000) { http_close(h); LOG("[player] the segment stopped arriving"); return 0; }
+      if (GetTickCount() - began > 8000) { http_close(h); LOG("[player] the segment stopped arriving, %u bytes so far", bytes_read); return 0; }
       mark = GetTickCount();
       r = http_read(h, read_buf, READ, 15000);
       net_ms += GetTickCount() - mark;
@@ -438,6 +447,8 @@ static void session(int seq, const char *url)
   if (!h && !(h = http_new(&stop_now))) return;
   /* A new channel, including Prev/Next, starts on a fresh connection and must reach the player. */
   http_close(h);
+  player_leaving_host = 0;
+  LOG("[player] the previous host is left");
   session_seq = seq;
   player_state = PLAYER_LOADING;
   set_trouble("");
@@ -498,7 +509,8 @@ static void session(int seq, const char *url)
         LOG("[player] the segment did not come, asking again");
         if (!read_segment(h, seg_url, seq)) {
           /* The same segment answered and then gave no body. Stay on it and the
-           * channel never starts. Ask the playlist again from the next segment. */
+           * channel never starts. Ask the playlist again from the next segment,
+           * without waiting for another channel change. */
           failures++;
           next = m.s[i].seq + 1;
           LOG("[player] the segment is left, the next one is asked");
@@ -538,11 +550,12 @@ static DWORD player_thread(void *unused)
     WaitForSingleObject(wake, 200);
     if (want_seq == seen) continue;
     lock_in(&lk); seen = want_seq; str_copy(url, sizeof url, want_url); stop_now = 0; lock_out(&lk);
-    if (!url[0]) { player_busy = 0; player_state = paused ? PLAYER_PAUSED : PLAYER_IDLE; continue; }
+    if (!url[0]) { player_leaving_host = 0; player_busy = 0; player_state = paused ? PLAYER_PAUSED : PLAYER_IDLE; continue; }
     player_busy = 1;
     if (mp4_is_url(url)) LOG("[player] a film, %u characters of address", (u32)strlen(url));
     else LOG("[player] a channel, %u characters of address", (u32)strlen(url));
     session(seen, url);
+    player_leaving_host = 0;
     player_busy = 0;
     if (want_seq == seen && player_state == PLAYER_LOADING) player_state = PLAYER_ERROR;
   }
@@ -568,6 +581,7 @@ static void want(const char *url)
   paused = 0;
   str_copy(want_url, sizeof want_url, url);
   stop_now = 1;
+  player_leaving_host = 1;
   want_seq++;
   lock_out(&lk);
   SetEvent(wake);
@@ -618,8 +632,12 @@ void player_watch(void)
   if (!film_session) {
     if (!picture_on || !video_on || player_state != PLAYER_PLAYING) { live_mark = 0; live_restart = 0; return; }
     video_picture_stats(&out, &copied, &plain);
-    (void)out;
+    (void)copied;
     (void)plain;
+    /* Россия К gave the decoder one picture and none came out. A restart then closed that
+     * decoder before later pictures of the same segment could arrive. Wait until a picture
+     * has come out, or until the decoder has been given several. */
+    if (!out && video_pushed < 8) return;
     /* Copies can keep rising after the screen has stopped showing new pictures. Watch the pictures shown. */
     if (!live_mark || shown_total != live_shown) {
       live_shown = shown_total;

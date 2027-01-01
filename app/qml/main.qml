@@ -690,8 +690,9 @@ Item {
             // The unit used to answer with the address before the redirect. Relative variants then missed the stream.
             if (r.url)
                 ch = { name: ch.name, url: r.url, film: ch.film, key: ch.key, group: ch.group };
-            if (r.status === 200 && Hls.isMaster(r.text)) {
-                var v = Hls.chooseForFrame(Hls.variants(r.text, r.url || ch.url), frameWidth, frameHeight);
+            var offered = r.status === 200 ? Hls.variants(r.text, r.url || ch.url) : [];
+            if (r.status === 200 && (Hls.isMaster(r.text) || offered.length)) {
+                var v = Hls.chooseForFrame(offered, frameWidth, frameHeight);
                 if (!v) {
                     filmRefuse = "Нет потока H.264, который плеер открывает.";
                     opening = false;
