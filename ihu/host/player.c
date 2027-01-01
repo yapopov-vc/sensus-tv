@@ -348,7 +348,10 @@ static void got_audio(void *ctx, const u8 *p, u32 n, u32 ms)
     if (seek_off < -20000 || seek_off > 20000) return;
   }
   int off = (int)(ms - audio_ms);
-  if (off > 200 || off < -200) { audio_ms = ms; audio_part = 0; }
+  /* Keep the sound stamps on the stream time. A 200 ms window let the sample
+   * count walk away from the picture stamps, and the two drifted apart. One
+   * picture is 40 ms. The sound itself is not slowed. */
+  if (off > 40 || off < -40) { audio_ms = ms; audio_part = 0; }
   if (!demux.audio_aac) { mp3_push(p, n, ms, got_mpeg, 0); return; }
   aac_bad += (u32)aac_push(dec, p, n, got_pairs, 0);
 }
@@ -399,8 +402,10 @@ static int read_segment(http *h, const char *url, int seq)
     u32 began = GetTickCount();
     for (;;) {
       int r;
-      /* A channel change on the car got 200 for the first segment and then stayed silent. A segment that stops arriving is closed. */
-      if (GetTickCount() - began > 20000) { http_close(h); LOG("[player] the segment stopped arriving"); return 0; }
+      /* A channel change on the car got 200 for the first segment and then stayed silent.
+       * Россия 1 did the same on a later car log: the segment answered 200 and the body
+       * did not finish. Eight seconds without a byte is enough to give that segment up. */
+      if (GetTickCount() - began > 8000) { http_close(h); LOG("[player] the segment stopped arriving"); return 0; }
       mark = GetTickCount();
       r = http_read(h, read_buf, READ, 15000);
       net_ms += GetTickCount() - mark;
@@ -489,7 +494,14 @@ static void session(int seq, const char *url)
         if (stopped(seq)) break;
         http_close(h);
         LOG("[player] the segment did not come, asking again");
-        if (!read_segment(h, seg_url, seq)) { failures++; break; }
+        if (!read_segment(h, seg_url, seq)) {
+          /* The same segment answered and then gave no body. Stay on it and the
+           * channel never starts. Ask the playlist again from the next segment. */
+          failures++;
+          next = m.s[i].seq + 1;
+          LOG("[player] the segment is left, the next one is asked");
+          break;
+        }
       }
       next = m.s[i].seq + 1; got = 1; failures = 0; quiet = GetTickCount();
       mark_playing();

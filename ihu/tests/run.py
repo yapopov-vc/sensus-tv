@@ -116,7 +116,13 @@ def server():
         protocol_version = 'HTTP/1.1'
         def log_message(self, *a): pass
         def send(self, code, body, kind='application/octet-stream'):
-            self.send_response(code); self.send_header('Content-Type', kind); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+            self.send_response(code); self.send_header('Content-Type', kind)
+            # Россия 1 and Россия 24 playlists arrive chunked. The segments keep a length.
+            if self.path.endswith('.m3u8'):
+                self.send_header('Transfer-Encoding', 'chunked'); self.end_headers()
+                self.wfile.write(('%x\r\n' % len(body)).encode() + body + b'\r\n0\r\n\r\n')
+            else:
+                self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
         def do_GET(self):
             if self.path.startswith('/stream/') and (STREAM / self.path[8:]).is_file(): return self.send(200, (STREAM / self.path[8:]).read_bytes())
             if self.path.startswith('/sensus-tv-'):
@@ -270,6 +276,19 @@ def pictures():
         bad.append('the player waits on a full decoder queue with no bound')
     if 'if (player_frames()) tile_redraw();' not in tv:
         bad.append('the 5 ms timer does not use player_frames')
+    video = (root / 'host/video.c').read_text()
+    audio = player.split('static void got_audio', 1)[-1].split('static void begin', 1)[0]
+    if 'off > 40 || off < -40' not in audio:
+        bad.append('the sound stamps are not kept within one picture of the stream time')
+    if 'inside[i] > r' in video:
+        bad.append('a picture time still drops the earlier times of pictures that have not come out')
+    if 'newer_due' not in video:
+        bad.append('a late picture that will not be shown is still copied')
+    shown = video.split('static int picture_shown', 1)[-1].split('static int keep', 1)[0]
+    if '160' in shown:
+        bad.append('the 160 ms late-picture drop is back')
+    if 'GetTickCount() - began > 8000' not in player or 'the segment is left, the next one is asked' not in player:
+        bad.append('a segment that answers and then gives no body still holds the channel')
     return bad
 
 

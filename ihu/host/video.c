@@ -43,10 +43,12 @@ static u32 time_out(u32 told)                          /* told: what the decoder
   for (int i = 0; i < insides; i++) if (inside[i] == told) least = i;
   if (least < 0) for (int i = 0; i < insides; i++) if (least < 0 || inside[i] < inside[least]) least = i;
   if (least >= 0) {
-    int k = 0;
+    /* Remove only this picture. A stream with B pictures leaves earlier times
+     * in the decoder until those pictures come out. Dropping every earlier time
+     * here gave the later pictures the wrong stamp, and the sound clock then
+     * walked away from the picture. */
     r = inside[least];
-    for (int i = 0; i < insides; i++) if (inside[i] > r) inside[k++] = inside[i];
-    insides = k;
+    inside[least] = inside[--insides];
   }
   lock_out(&lk);
   return r;
@@ -378,6 +380,12 @@ static int keep(const omx_buffer *b, u32 ms)
   return 1;
 }
 
+/* The decoder's own stamp, in ms. 0 means the decoder did not pass the time on. */
+static u32 told_ms(const omx_buffer *b)
+{
+  return (u32)(((u64)b->time_hi << 32 | b->time_lo) >> 3) / 125u;
+}
+
 static DWORD taker(void *unused)
 {
   (void)unused;
@@ -385,18 +393,33 @@ static DWORD taker(void *unused)
   for (;;) {
     WaitForSingleObject(filled_event, 250);
     for (;;) {
-      omx_buffer *b = 0;
+      omx_buffer *b = 0, *next = 0;
       int run;
-      lock_in(&lk); run = picture_mode; if (out_got != out_put) b = out_full[out_got++ % 64]; taking = b && run; lock_out(&lk);
+      lock_in(&lk);
+      run = picture_mode;
+      if (out_got != out_put) b = out_full[out_got++ % 64];
+      if (b && out_got != out_put) next = out_full[out_got % 64];
+      taking = b && run;
+      lock_out(&lk);
       if (!b) break;
       if (!run) continue;
       if (b->filled) {
-        u32 ms;
+        u32 ms, clock, next_ms;
+        int late, newer_due;
         if (!ready_told) { ready_told = 1; LOG("[video] the first picture has come out: %u bytes, flags %x, time %u %u us", b->filled, b->flags, b->time_hi, b->time_lo); }
         broken = 0;                                    /* it copes */
         ms = picture_ms(b);
         pictures_out++;
-        if (picture_shown(ms) && keep(b, ms)) pictures_copied++;
+        clock = player_clock();
+        late = (int)(ms - clock) <= 0;
+        next_ms = next && next->filled ? told_ms(next) : 0;
+        /* A late picture is copied when it is the newest one the sound has reached.
+         * If a newer picture is already out and is also due, this one will not be shown.
+         * Copying it holds a decoder buffer. On 720p that copy is the long one, and the
+         * picture then stutters. A late picture with nothing newer due is still copied.
+         * The old 160 ms drop is not used. */
+        newer_due = late && next_ms && (int)(next_ms - clock) <= 0 && (int)(next_ms - ms) > 0;
+        if (!newer_due && picture_shown(ms) && keep(b, ms)) pictures_copied++;
         else pictures_plain++;                         /* the buffer goes back at once, without a copy */
       } else LOGD("[video] an empty buffer has come out, flags %x", b->flags);
       b->filled = 0; b->offset = 0; b->flags = 0;

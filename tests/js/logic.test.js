@@ -185,6 +185,13 @@ test('hls: variants and the choice for the IHU decoder', () => {
   assert.strictEqual(low.uri, 'https://live.smotrim.ru/vgtrk/0/russia1-hd/576p.m3u8');
   assert.strictEqual(Hls.pick(v, { maxWidth: 640, maxHeight: 360, maxBandwidth: 1e9 }), null);
   assert.ok(Hls.isMaster(MASTER));
+  const live = '#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="русский",URI="rus_subs.m3u8"\n' +
+    '#EXT-X-STREAM-INF:BANDWIDTH=1132525,CODECS="avc1.4d401f,mp4a.40.2",RESOLUTION=1024x576\n792000_576p.m3u8\n' +
+    '#EXT-X-STREAM-INF:BANDWIDTH=3371291,CODECS="avc1.64001f,mp4a.40.2",RESOLUTION=1280x720\n720p.m3u8\n';
+  assert.strictEqual(Hls.chooseForFrame(Hls.variants(live, 'https://live.smotrim.ru/vgtrk/0/russia1-hd/index.m3u8'), 748, 421).uri,
+    'https://live.smotrim.ru/vgtrk/0/russia1-hd/792000_576p.m3u8');
+  const only720 = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,CODECS="avc1.64001f,mp4a.40.2",RESOLUTION=1280x720\n720p.m3u8\n';
+  assert.strictEqual(Hls.chooseForFrame(Hls.variants(only720, 'https://a.ru/i.m3u8'), 748, 421).height, 720);
 });
 
 test('motion: without the test override, the picture follows the car', () => {
