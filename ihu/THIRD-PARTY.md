@@ -13,8 +13,11 @@ The head-unit build of Sensus TV is GPL-3.0-or-later as a whole. Besides the par
 | `host/firewall.c`: the WFP hard permit | Senstream `src/firewall.c`, from Homebrew / Android Auto+ | mackattack3k, aaayd; own name and sublayer, rule for this program | GPL-3.0 |
 | `host/permit.cpp`, `permit_view.h`, `permit.h`: registration with `QVICIFStreamCore` | Senstream, after Android Auto+ and RemoteLogger | mackattack3k, aaayd; includes changed | GPL-3.0 |
 | `host/http.c`, `http.h`, `os.h`, `util.c`, `util.h`, the network part of `host/os.c`, `host/libc/` | Senstream `core/`, `src/os.c`, `ihu/libc` | mackattack3k; User-Agent and messages changed | GPL-3.0 |
-| `host/ts.c`, `media.h`: MPEG transport stream, H.264 picture size | Senstream `core/ts.c` | mackattack3k; AAC (stream type 0x0F) added | GPL-3.0 |
-| `host/aac.c`, `aac.h`, `aac_tables.h`: AAC-LC at 48 kHz | Android Auto+ `core/` (tables from FFmpeg, LGPL-2.1-or-later) | aaayd; unchanged | GPL-3.0 |
+| `host/ts.c`, `media.h`: MPEG transport stream, H.264 picture size and sample aspect | Senstream `core/ts.c` | mackattack3k; AAC (stream type 0x0F) and sample aspect added | GPL-3.0 |
+| `host/mp3.c`: MPEG audio Layer II and Layer III | written here; decoding by kjmp2 and minimp3 | | GPL-3.0 |
+| `host/aac.c`, `aac.h`, `aac_tables.h`: AAC-LC, with band tables for the ADTS sample rates | Android Auto+ `core/` (tables from FFmpeg, LGPL-2.1-or-later) | aaayd; other sample rates added | GPL-3.0 |
+| minimp3: MPEG Audio Layer III | `ihu/third_party/minimp3` | Lion | CC0 |
+| kjmp2: MPEG Audio Layer II | `ihu/third_party/kjmp2` | Martin J. Fiedler | zlib |
 | `host/picture.c`: NV12 pictures with OpenGL ES 2 | after Senstream `core/draw.c`, from Android Auto+ `src/screen.c` | mackattack3k, aaayd | GPL-3.0 |
 | BearSSL: TLS 1.2, certificates, AES-GCM | `ihu/third_party/bearssl` (as Senstream and Android Auto+ have it) | Thomas Pornin | MIT (`ihu/third_party/bearssl/LICENSE.txt`) |
 | `ihu/third_party/cacert.pem`: certificate authorities | Mozilla's list, as certifi and Senstream have it | Mozilla | MPL-2.0 |

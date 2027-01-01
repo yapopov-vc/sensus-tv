@@ -120,6 +120,12 @@ test('m3u: a positive duration is kept, and a film is not a channel', () => {
   assert.strictEqual(Vod.only(chapters, 'series').length, 1);
   assert.strictEqual(Vod.only(chapters, 'series')[0].title, 'Flash Gordon');
   assert.strictEqual(Vod.only(chapters, 'series')[0].episodes.length, 2);
+  assert.ok(Vod.only(chapters, 'series')[0].episodes[0].title.indexOf('серия 1') >= 0);
+  const named = Vod.library([
+    { key: 'arc', name: 'Аркейн (2021)', duration: -1, group: 'Фильмы', url: 'https://cdn.example.org/content/Arcane_Season_01_Episode_01.m3u8' },
+  ]);
+  assert.strictEqual(Vod.only(named, 'series').length, 1);
+  assert.ok(Vod.only(named, 'series')[0].episodes[0].title.indexOf('Сезон 1, серия 1') >= 0);
   assert.strictEqual(Vod.nextEpisode([
     { key: 'a', name: 'Сериал S01E01', group: '' },
     { key: 'b', name: 'Сериал S01E02', group: '' },

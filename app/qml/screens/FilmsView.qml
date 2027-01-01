@@ -165,7 +165,12 @@ Item {
             MouseArea {
                 id: epArea
                 anchors.fill: parent
-                onClicked: view.showCard(modelData.film)
+                onClicked: {
+                    if (Vod.refusal(modelData.film.url) !== "")
+                        view.showCard(modelData.film);
+                    else
+                        view.watch(modelData.film);
+                }
             }
         }
     }

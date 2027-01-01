@@ -13,6 +13,7 @@
 #include "player.h"
 #include "media.h"
 #include "aac.h"
+#include "mp3.h"
 #include "http.h"
 #include "mp4.h"
 
@@ -29,7 +30,7 @@ static ts demux;
 static u8 *video_buf, *audio_buf, *read_buf;
 static aac *dec;
 static int video_on, any_video, sound_asked;
-static u32 first_ms, first_tick, audio_ms, audio_part, aac_bad, segments_read, segments_begun, bytes_read;
+static u32 first_ms, first_tick, audio_ms, audio_part, audio_hz = 48000, aac_bad, segments_read, segments_begun, bytes_read;
 static int last_http, playlist_ok;
 static u32 video_pushed, audio_frames, video_drops;
 static int seek_key;                                   /* the queue filled: wait for a key picture, then start the decoder again */
@@ -249,6 +250,11 @@ static void got_video(void *ctx, const u8 *p, u32 n, u32 ms)
       stop_now = 1;
       return;
     }
+    {
+      int sar_w = 1, sar_h = 1;
+      h264_sar(p, n, &sar_w, &sar_h);
+      video_sar(sar_w, sar_h);
+    }
     video_start(w, h);
     decoder_w = w; decoder_h = h;
     video_on = 1;
@@ -259,6 +265,11 @@ static void got_video(void *ctx, const u8 *p, u32 n, u32 ms)
     if (h264_size(p, n, &w, &h) && (w != decoder_w || h != decoder_h)) {
       LOG("[player] the stream is %dx%d, the decoder was %dx%d", w, h, decoder_w, decoder_h);
       video_stop();
+      {
+        int sar_w = 1, sar_h = 1;
+        h264_sar(p, n, &sar_w, &sar_h);
+        video_sar(sar_w, sar_h);
+      }
       video_start(w, h);
       decoder_w = w; decoder_h = h;
       seek_key = 0;
@@ -278,44 +289,67 @@ static void got_video(void *ctx, const u8 *p, u32 n, u32 ms)
       LOG("[player] the decoder starts again at a key picture");
     }
     if (!video_push(p, n, ms, key)) {
-      video_drops++;
-      if (key) {
-        video_restart();
-        if (video_push(p, n, ms, key)) { video_pushed++; mark_playing(); return; }
+      /* The decoder is still taking pictures. Give it a moment before treating the queue as stuck.
+       * The sound thread keeps playing; this thread only waits while the queue stays full. */
+      int queued = 0;
+      u32 wait_from = GetTickCount();
+      while (!queued && GetTickCount() - wait_from < 200 && !stopped(session_seq)) {
+        Sleep(5);
+        queued = video_push(p, n, ms, key);
       }
-      seek_key = 1;
-      LOG("[player] the decoder queue is full: skip to the next key picture, %u so far; очередь %d", video_drops, frames_queued());
-      return;
+      if (!queued) {
+        video_drops++;
+        if (key) {
+          video_restart();
+          if (video_push(p, n, ms, key)) { video_pushed++; mark_playing(); return; }
+        }
+        seek_key = 1;
+        LOG("[player] the decoder queue is full: skip to the next key picture, %u so far; очередь %d", video_drops, frames_queued());
+        return;
+      }
     }
   }
   video_pushed++;
   mark_playing();
 }
-static void got_pairs(void *ctx, const short *pairs, int frames)
+static void put_pairs(const short *pairs, int frames, u32 hz)
 {
-  (void)ctx;
+  if (hz < 8000) hz = 48000;
+  audio_hz = hz;
   /* the ring is emptied only while the car's sound is ours; else the sound is let go and the pictures go by the clock */
-  while (!sound_put(pairs, frames, 2, 48000, audio_ms)) {
+  while (!sound_put(pairs, frames, 2, (int)hz, audio_ms)) {
     if (stopped(session_seq) || sound_state == SOUND_REFUSED || sound_state == SOUND_TAKEN || (sound_asked && sound_state == SOUND_IDLE)) { sound_flush(); break; }
     Sleep(10);
   }
-  audio_part += (u32)frames * 1000u;                   /* 1024 pairs at 48 kHz are 21.33 ms */
-  audio_ms += audio_part / 48000u;
-  audio_part %= 48000u;
+  audio_part += (u32)frames * 1000u;
+  audio_ms += audio_part / hz;                         /* the clock follows the stream rate, so 44.1 kHz is not played slow */
+  audio_part %= hz;
   audio_frames += (u32)frames;
   if (!sound_asked && sound_waiting() > 500) { sound_asked = 1; sound_play(1); set_step("звук"); }
   mark_playing();
 }
+static void got_pairs(void *ctx, const short *pairs, int frames)
+{
+  (void)ctx;
+  put_pairs(pairs, frames, aac_hz(dec));
+}
+static void got_mpeg(void *ctx, const short *pairs, int frames, int hz, u32 ms)
+{
+  (void)ctx;
+  audio_ms = ms;
+  audio_part = 0;
+  put_pairs(pairs, frames, (u32)hz);
+}
 static void got_audio(void *ctx, const u8 *p, u32 n, u32 ms)
 {
   (void)ctx;
-  if (!demux.audio_aac) return;                        /* MPEG audio: not on a broadcaster's stream */
   if (seek_gate) {
     int seek_off = (int)(ms - seek_gate);
     if (seek_off < -20000 || seek_off > 20000) return;
   }
   int off = (int)(ms - audio_ms);
   if (off > 200 || off < -200) { audio_ms = ms; audio_part = 0; }
+  if (!demux.audio_aac) { mp3_push(p, n, ms, got_mpeg, 0); return; }
   aac_bad += (u32)aac_push(dec, p, n, got_pairs, 0);
 }
 
@@ -323,6 +357,8 @@ static void begin(void)
 {
   ts_start(&demux, video_buf, audio_buf, got_video, got_audio, 0);
   aac_reset(dec);
+  mp3_reset();
+  audio_hz = 48000;
   video_on = any_video = sound_asked = 0;
   audio_ms = audio_part = aac_bad = segments_read = segments_begun = bytes_read = 0;
   last_http = playlist_ok = 0;

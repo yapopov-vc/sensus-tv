@@ -215,7 +215,7 @@ def relay():
 
 
 def pictures():
-    """a full input queue refuses a picture at once, a full row drops the oldest waiting picture, and a redraw is asked only when a picture is due"""
+    """a full input queue refuses a picture at once, a full row drops the newest waiting picture, and a redraw is asked only when a picture is due"""
     import subprocess
     import tempfile
     root = Path(__file__).resolve().parents[1]
@@ -235,8 +235,10 @@ def pictures():
     if 'video_due(player_clock())' not in player or 'video_ready()' in player.split('int player_frames', 1)[-1].split('}', 1)[0]:
         bad.append('player_frames asks for a redraw when a picture is only waiting')
     got = player.split('static void got_video', 1)[-1].split('static void got_pairs', 1)[0]
-    if 'Sleep(' in got or 'while (!video_push' in got:
-        bad.append('the player still waits on a full decoder queue')
+    if 'wait_from' not in got or 'GetTickCount() - wait_from < 200' not in got:
+        bad.append('a full decoder queue is not given a short time to drain')
+    if 'for (;;)' in got or 'while (1)' in got:
+        bad.append('the player waits on a full decoder queue with no bound')
     if 'if (player_frames()) tile_redraw();' not in tv:
         bad.append('the 5 ms timer does not use player_frames')
     return bad

@@ -131,3 +131,61 @@ int h264_size(const u8 *p, u32 n, int *w, int *h)
   *h = (int)((2 - whole) * high * 16 - 2 * (2 - whole) * (t + b));
   return *w > 0 && *h > 0;
 }
+
+/* Sample aspect from the same SPS. 1:1 when the stream does not say. The drawn picture uses this, not the coded 5:4 of 720x576. */
+int h264_sar(const u8 *p, u32 n, int *sar_w, int *sar_h)
+{
+  static const u8 table[17][2] = {
+    {1, 1}, {1, 1}, {12, 11}, {10, 11}, {16, 11}, {40, 33}, {24, 11}, {20, 11},
+    {32, 11}, {80, 33}, {18, 11}, {15, 11}, {64, 33}, {160, 99}, {4, 3}, {3, 2}, {2, 1}
+  };
+  u8 s[512];
+  u32 i = 0, k = 0;
+  int w = 0, h = 0;
+  *sar_w = 1; *sar_h = 1;
+  if (!h264_size(p, n, &w, &h)) return 0;
+  for (; i + 4 < n; i++) if (!p[i] && !p[i + 1] && p[i + 2] == 1) {
+    int kind = p[i + 3] & 31;
+    if (kind == 7) break;
+    if (kind == 1 || kind == 5) return 1;
+  }
+  if (i + 4 >= n) return 1;
+  for (i += 4; i < n && k < sizeof s; i++) {
+    if (i + 2 < n && !p[i] && !p[i + 1] && p[i + 2] <= 1) break;
+    if (p[i] == 3 && i >= 2 && !p[i - 1] && !p[i - 2]) continue;
+    s[k++] = p[i];
+  }
+  reader r = { s, k * 8, 0 };
+  u32 profile = bits(&r, 8), chroma = 1;
+  bits(&r, 16);
+  ue(&r);
+  if (profile == 100 || profile == 110 || profile == 122 || profile == 244 || profile == 44 || profile == 83 || profile == 86 || profile == 118 || profile == 128) {
+    chroma = ue(&r);
+    if (chroma == 3) bit(&r);
+    ue(&r); ue(&r); bit(&r);
+    if (bit(&r)) for (u32 l = 0; l < (chroma == 3 ? 12u : 8u); l++) if (bit(&r)) {
+      int last = 8, next = 8;
+      for (int j = 0; j < (l < 6 ? 16 : 64); j++) { if (next) next = (last + se(&r) + 256) & 255; if (next) last = next; }
+    }
+  }
+  ue(&r);
+  u32 order = ue(&r);
+  if (order == 0) ue(&r);
+  else if (order == 1) { bit(&r); se(&r); se(&r); u32 c = ue(&r); for (u32 j = 0; j < c && j < 256; j++) se(&r); }
+  ue(&r); bit(&r);
+  ue(&r); ue(&r);
+  if (!bit(&r)) bit(&r);
+  bit(&r);
+  if (bit(&r)) { ue(&r); ue(&r); ue(&r); ue(&r); }
+  if (r.at >= r.bits || !bit(&r)) return 1;            /* no VUI */
+  if (!bit(&r)) return 1;                              /* no aspect */
+  u32 idc = bits(&r, 8);
+  if (idc == 255) {
+    u32 sw = bits(&r, 16), sh = bits(&r, 16);
+    if (sw && sh) { *sar_w = (int)sw; *sar_h = (int)sh; }
+  } else if (idc > 0 && idc < 17) {
+    *sar_w = table[idc][0];
+    *sar_h = table[idc][1];
+  }
+  return 1;
+}

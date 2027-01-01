@@ -111,8 +111,12 @@ void picture_draw(int x, int y, int w, int h)
 
   if (!ready) { while (glGetError()) {} ready = set_up(); if (!ready || glGetError()) { broken = 1; LOGE("[picture] OpenGL refused: no picture"); } }
   if (!broken) {
-    float fw = (float)w, fh = fw * (float)ph / (float)pw;
-    if (fh > (float)h) { fh = (float)h; fw = fh * (float)pw / (float)ph; }
+    int sar_w = 1, sar_h = 1;
+    video_sar_of(&sar_w, &sar_h);
+    /* Fit the display shape. A 16:9 picture with square samples stays 16:9. 720x576 uses the stream aspect. */
+    float dw = (float)pw * (float)sar_w, dh = (float)ph * (float)sar_h;
+    float fw = (float)w, fh = fw * dh / dw;
+    if (fh > (float)h) { fh = (float)h; fw = fh * dw / dh; }
     float l = (float)x + ((float)w - fw) / 2, t = (float)y + ((float)h - fh) / 2;
     float at[16] = { l, t, 0, 0, l + fw, t, 1, 0, l, t + fh, 0, 1, l + fw, t + fh, 1, 1 };
     int news = pw != tex_w || ph != tex_h;

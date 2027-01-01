@@ -161,6 +161,15 @@ function seriesOf(entry) {
     return addressEpisode(entry.url, entry.name);
 }
 
+function episodeLabel(ep, film) {
+    var name = film && film.name ? film.name : "";
+    if (ep && ep.season && ep.episode)
+        return "Сезон " + ep.season + ", серия " + ep.episode + (name ? " · " + name : "");
+    if (ep && ep.episode)
+        return "Серия " + ep.episode + (name ? " · " + name : "");
+    return name;
+}
+
 function trimName(s) {
     return (s || "").replace(/^[\s._:-]+|[\s._:-]+$/g, "").replace(/\s+/g, " ");
 }
@@ -219,11 +228,15 @@ function library(films) {
             series[key] = { kind: "series", title: key, episodes: [] };
             order.push(key);
         }
-        series[key].episodes.push({ film: f, season: ep.season, episode: ep.episode, title: f.name, detail: durationText(f.duration) });
+        series[key].episodes.push({ film: f, season: ep.season, episode: ep.episode, title: episodeLabel(ep, f), detail: durationText(f.duration) });
     }
     var rows = [];
     for (var s = 0; s < order.length; s++) {
         var row = series[order[s]];
+        row.episodes.sort(function (a, b) {
+            if (a.season !== b.season) return a.season - b.season;
+            return a.episode - b.episode;
+        });
         row.detail = row.episodes.length + " сер.";
         rows.push(row);
     }

@@ -29,6 +29,7 @@ void ts_end(ts *t);                                    /* hands out what is left
 
 /* the size in the first sequence parameter set (SPS) of a picture; 0: there is none. A picture with one can be started at */
 int h264_size(const u8 *p, u32 n, int *w, int *h);
+int h264_sar(const u8 *p, u32 n, int *sar_w, int *sar_h);   /* sample aspect; 1:1 when the stream does not say */
 
 #ifdef __cplusplus
 }

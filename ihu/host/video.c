@@ -408,6 +408,10 @@ static DWORD taker(void *unused)
   return 0;
 }
 
+static int sar_w = 1, sar_h = 1;
+void video_sar(int w, int h) { sar_w = w > 0 ? w : 1; sar_h = h > 0 ? h : 1; }
+void video_sar_of(int *w, int *h) { *w = sar_w; *h = sar_h; }
+
 void video_start(int w, int h)
 {
   if (!work) {

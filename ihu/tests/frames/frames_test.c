@@ -53,9 +53,9 @@ int main(void)
   put(200, 6);
   put(240, 7);
   video_counts(&shown, &skipped, &dropped);
-  check("a full row drops the oldest waiting picture", dropped == 1 && video_ready() == 5);
-  luma = video_take(80, &uv, &w, &h, &fresh);
-  check("the dropped picture is the one that was waiting, not the one on the screen", luma && fresh && luma[0] == 3);
+  check("a full row drops the newest waiting picture", dropped == 1 && video_ready() == 5);
+  luma = video_take(40, &uv, &w, &h, &fresh);
+  check("the picture that was about to be shown stays, and the one on the screen stays", luma && fresh && luma[0] == 2);
 
   frames_reset();
   frames_want(1);

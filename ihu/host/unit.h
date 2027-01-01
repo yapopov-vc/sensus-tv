@@ -50,6 +50,8 @@ void GetSystemTime(WORD *t);
 void video_check(void);
 void video_dare(void);
 void video_start(int w, int h);
+void video_sar(int sar_w, int sar_h);                  /* sample aspect of the stream, for the drawn picture */
+void video_sar_of(int *sar_w, int *sar_h);
 int video_push(const u8 *p, u32 n, u32 ms, int key);
 void video_stop(void);
 int video_ready(void);

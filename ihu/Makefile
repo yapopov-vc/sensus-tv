@@ -13,9 +13,14 @@ BR := third_party/bearssl
 BR_SRC := $(shell find $(BR)/src -name '*.c' | sort)
 BR_FLAGS := -w -DBR_USE_WIN32_RAND=0 -DBR_USE_WIN32_TIME=0 -DBR_USE_UNIX_TIME=0 -DBR_USE_URANDOM=0 -DBR_USE_GETENTROPY=0 -DBR_LE_UNALIGNED=0 -DBR_BE_UNALIGNED=0
 OWN_OBJ := $(patsubst $(BR)/src/%.c,build/br/%.o,$(BR_SRC))
-OWN_CFLAGS := -I$(BR)/inc -Ihost/libc
+OWN_CFLAGS := -I$(BR)/inc -Ihost/libc -Ithird_party/minimp3 -Ithird_party/kjmp2
+OWN_OBJ += build/kjmp2.o
 TEST_WITH := --with cryptography
 include $(KIT)/app.mk
+
+build/kjmp2.o: third_party/kjmp2/kjmp2.c third_party/kjmp2/kjmp2.h | build
+	@mkdir -p $(dir $@)
+	$(CC) $(IHU_CFLAGS) $(OWN_CFLAGS) -w -c $< -o $@
 
 build/br/%.o: $(BR)/src/%.c
 	@mkdir -p $(dir $@)

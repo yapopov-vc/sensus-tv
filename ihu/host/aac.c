@@ -39,6 +39,9 @@ struct aac {
   short pairs[2 * LONG];
   u8 in[FRAME_MOST + 1];
   u32 have;
+  u32 hz;                                              /* the rate of the last good frame; 48000 until one arrives */
+  const u16 *long_bands, *short_bands;
+  int long_n, short_n;
   const char *trouble;
 };
 
@@ -92,6 +95,9 @@ void aac_reset(aac *a)
 {
   for (int i = 0; i < 2; i++) { memset(a->c[i].late, 0, sizeof a->c[i].late); a->c[i].shape_before = 0; }
   a->have = 0; a->seed = 1; a->trouble = "";
+  a->hz = 48000;
+  a->long_bands = long_bands; a->long_n = (int)(sizeof long_bands / 2) - 1;
+  a->short_bands = short_bands; a->short_n = (int)(sizeof short_bands / 2) - 1;
 }
 void aac_init(aac *a)
 {
@@ -143,7 +149,30 @@ static int symbol(bits *b, const book *k)              /* -1: there is no such c
 }
 
 #define WRONG(a, t) do { (a)->trouble = t; return 0; } while (0)
-static const u16 *bands_of(const layout *l, int *n) { if (l->kind == EIGHT_SHORT) { *n = (int)(sizeof short_bands / 2) - 1; return short_bands; } *n = (int)(sizeof long_bands / 2) - 1; return long_bands; }
+static const u16 *bands_of(aac *a, const layout *l, int *n)
+{
+  if (l->kind == EIGHT_SHORT) { *n = a->short_n; return a->short_bands; }
+  *n = a->long_n; return a->long_bands;
+}
+static void set_rate(aac *a, int freq)
+{
+  static const u32 hz[13] = { 96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350 };
+  a->hz = freq >= 0 && freq < 13 ? hz[freq] : 48000;
+  a->long_bands = long_bands; a->long_n = (int)(sizeof long_bands / 2) - 1;
+  a->short_bands = short_bands; a->short_n = (int)(sizeof short_bands / 2) - 1;
+  if (freq == 0 || freq == 1) {
+    a->long_bands = long_bands_96; a->long_n = (int)(sizeof long_bands_96 / 2) - 1;
+    a->short_bands = short_bands_96; a->short_n = (int)(sizeof short_bands_96 / 2) - 1;
+  } else if (freq == 2) { a->long_bands = long_bands_64; a->long_n = (int)(sizeof long_bands_64 / 2) - 1; a->short_bands = short_bands_96; a->short_n = (int)(sizeof short_bands_96 / 2) - 1; }
+  else if (freq == 5) { a->long_bands = long_bands_32; a->long_n = (int)(sizeof long_bands_32 / 2) - 1; }
+  else if (freq == 6 || freq == 7) {
+    a->long_bands = long_bands_24; a->long_n = (int)(sizeof long_bands_24 / 2) - 1;
+    a->short_bands = short_bands_24; a->short_n = (int)(sizeof short_bands_24 / 2) - 1;
+  } else if (freq >= 8 && freq <= 10) {
+    a->long_bands = long_bands_16; a->long_n = (int)(sizeof long_bands_16 / 2) - 1;
+    a->short_bands = short_bands_16; a->short_n = (int)(sizeof short_bands_16 / 2) - 1;
+  }
+}
 
 static int read_layout(aac *a, bits *b, layout *l)
 {
@@ -158,7 +187,7 @@ static int read_layout(aac *a, bits *b, layout *l)
     l->most = get(b, 6);
     if (get(b, 1)) WRONG(a, "prediction, which this profile has not");
   }
-  bands_of(l, &n);
+  bands_of(a, l, &n);
   if (l->most > n) WRONG(a, "more bands than there are");
   return 1;
 }
@@ -169,7 +198,7 @@ static int read_channel(aac *a, bits *b, chan *c, int shared)
   if (!shared && !read_layout(a, b, &c->l)) return 0;
   const layout *l = &c->l;
   int is_short = l->kind == EIGHT_SHORT, all = l->groups * l->most, count = is_short ? 8 : 1;
-  const u16 *band = bands_of(l, &n);
+  const u16 *band = bands_of(a, l, &n);
   /* which book each band has */
   for (int g = 0; g < l->groups; g++) for (int k = 0; k < l->most; ) {
     int cb = get(b, 4), run = 0, more, full = is_short ? 7 : 31;
@@ -268,7 +297,7 @@ static void values(aac *a, chan *c, const u8 *twin)    /* twin: the bands whose 
 {
   int n, again = 0;
   u32 seed = 0;
-  const u16 *band = bands_of(&c->l, &n);
+  const u16 *band = bands_of(a, &c->l, &n);
   memset(c->x, 0, sizeof c->x);
   EACH_BAND(&c->l) {
     int cb = c->cb[i], from = v * SHORT + band[k], to = v * SHORT + band[k + 1];
@@ -291,7 +320,7 @@ static void values(aac *a, chan *c, const u8 *twin)    /* twin: the bands whose 
 static void apart(aac *a, chan *l, chan *r, int mode)  /* of M/S: 0 none, 1 in the bands of `same`, 2 in all */
 {
   int n;
-  const u16 *band = bands_of(&r->l, &n);
+  const u16 *band = bands_of(a, &r->l, &n);
   EACH_BAND(&r->l) {
     int cb = r->cb[i], from = v * SHORT + band[k], to = v * SHORT + band[k + 1], on = mode && a->same[i];
     if (cb >= SIDE_BACK) {
@@ -302,10 +331,11 @@ static void apart(aac *a, chan *l, chan *r, int mode)  /* of M/S: 0 none, 1 in t
   }
 }
 
-static void tns(chan *c)
+static void tns(aac *a, chan *c)
 {
-  int n, is_short = c->l.kind == EIGHT_SHORT, most = is_short ? 14 : 40;      /* no higher than this band at 48 kHz */
-  const u16 *band = bands_of(&c->l, &n);
+  int n, is_short = c->l.kind == EIGHT_SHORT;
+  const u16 *band = bands_of(a, &c->l, &n);
+  int most = n;
   if (most > c->l.most) most = c->l.most;
   for (int w = 0; w < (is_short ? 8 : 1); w++) for (int i = 0, top = n, low; i < c->tns[w].filters; i++, top = low) {
     int order = c->tns[w].f[i].order, down = c->tns[w].f[i].down;
@@ -400,7 +430,7 @@ static int block(aac *a, bits *b)                      /* gives the channels in 
     if (!what) {
       if (!read_channel(a, b, l, 0)) return 0;
       values(a, l, 0);
-      if (l->has_tns) tns(l);
+      if (l->has_tns) tns(a, l);
       found = 1;
       continue;
     }
@@ -416,8 +446,8 @@ static int block(aac *a, bits *b)                      /* gives the channels in 
     if (!shared) for (int i = 0; i < BANDS; i++) if (r->cb[i] >= SIDE_BACK && i < r->l.groups * r->l.most && (l->l.kind == EIGHT_SHORT) != (r->l.kind == EIGHT_SHORT)) WRONG(a, "intensity between unlike channels");
     values(a, l, 0); values(a, r, mode ? a->same : 0);
     apart(a, l, r, mode);
-    if (l->has_tns) tns(l);
-    if (r->has_tns) tns(r);
+    if (l->has_tns) tns(a, l);
+    if (r->has_tns) tns(a, r);
     found = 2;
   }
 }
@@ -454,7 +484,9 @@ int aac_push(aac *a, const u8 *p, u32 n, void (*out)(void *, const short *, int)
       const u8 *h = a->in;
       need = (h[3] & 3u) << 11 | h[4] << 3 | h[5] >> 5;
       /* ADTS, the low-complexity profile, 48 kHz */
-      const char *no = h[0] != 0xFF || (h[1] & 0xF6) != 0xF0 ? "no frame begins where one should" : h[2] >> 6 != 1 ? "another profile" : (h[2] >> 2 & 15) != 3 ? "not 48 kHz" : need < 9 ? "a frame without content" : 0;
+      int freq = h[2] >> 2 & 15;
+      const char *no = h[0] != 0xFF || (h[1] & 0xF6) != 0xF0 ? "no frame begins where one should" : h[2] >> 6 != 1 ? "another profile" : freq > 10 ? "a sample rate that is not known" : need < 9 ? "a frame without content" : 0;
+      if (!no) set_rate(a, freq);
       if (no) {                                        /* on to where one may begin; counted once for all that is passed over */
         u32 k = 1;
         while (k < a->have && h[k] != 0xFF) k++;
@@ -479,3 +511,4 @@ int aac_push(aac *a, const u8 *p, u32 n, void (*out)(void *, const short *, int)
   return bad;
 }
 const char *aac_trouble(const aac *a) { return a->trouble; }
+u32 aac_hz(const aac *a) { return a->hz ? a->hz : 48000; }
