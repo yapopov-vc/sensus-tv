@@ -1,0 +1,21 @@
+{
+ "format": 1,
+ "name": "Sensus TV test",
+ "discoverable": false,
+ "apps": [
+  {
+   "id": "0x0000009E",
+   "name": "Sensus TV",
+   "version": "0.1.0-test.18",
+   "versionCode": 18,
+   "summary": "Test build for one car, not for SPAppstore.",
+   "author": "Sensus TV contributors",
+   "url": "packages/0x0000009E-0.1.0-test.18.vbf",
+   "size": 704686,
+   "sha256": "31dcfc6b284e7c8b5ebc910c50cea9cab13c6afbc0cc27ea995eb4d8237dcef8",
+   "ihu": [
+    "3.2"
+   ]
+  }
+ ]
+}
