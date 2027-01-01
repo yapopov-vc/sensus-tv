@@ -72,6 +72,7 @@ int frames_queued(void);
 int frames_peek(const u8 **p, u32 *n, u32 *ms, int *key);
 void frames_pop(void);
 u8 *frames_place(int w, int h);
+int frames_full(void);                                 /* the row has no place: the picture thread waits for the screen */
 void frames_commit(u32 ms, int w, int h);
 u32 frames_decoded(void);
 

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * Host test: a full input queue refuses a picture at once, a full row drops the oldest waiting
+ * Host test: a full input queue refuses a picture at once, a full row drops the newest waiting
  * picture, and a picture is due only when its time has come. A late due picture is shown. */
 #include "unit.h"
 #include <stdio.h>
@@ -45,15 +45,17 @@ int main(void)
   put(80, 3);
   put(120, 4);
   put(160, 5);
-  check("five pictures fill the row", video_ready() == 5);
+  put(200, 6);
+  put(240, 7);
+  check("seven pictures fill the row", video_ready() == 7 && frames_full());
 
   luma = video_take(0, &uv, &w, &h, &fresh);
   check("the first picture is shown", luma && fresh && luma[0] == 1);
 
-  put(200, 6);
-  put(240, 7);
+  put(280, 8);
+  put(320, 9);
   video_counts(&shown, &skipped, &dropped);
-  check("a full row drops the newest waiting picture", dropped == 1 && video_ready() == 5);
+  check("a full row drops the newest waiting picture", dropped == 1 && video_ready() == 7);
   luma = video_take(40, &uv, &w, &h, &fresh);
   check("the picture that was about to be shown stays, and the one on the screen stays", luma && fresh && luma[0] == 2);
 

@@ -32,4 +32,5 @@ int video_due(unsigned ms);
 const unsigned char *video_take(unsigned ms, const unsigned char **uv, int *w, int *h, int *fresh);
 void video_counts(unsigned *shown, unsigned *skipped, unsigned *dropped);
 unsigned char *frames_place(int w, int h);
+int frames_full(void);
 void frames_commit(unsigned ms, int w, int h);

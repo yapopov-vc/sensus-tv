@@ -359,7 +359,7 @@ int os_connect(const char *host, int port, const char *url, const volatile int *
   if (skip < 0) skip = 0;
   for (int i = skip; i < count && !(stop && *stop); i++) {
     address a = { 2, (WORD)((port & 255) << 8 | port >> 8), ip[i], { 0, 0 } };
-    u32 s = n.socket(2, 1, 6), on = 1, off = 0;
+    u32 s = n.socket(2, 1, 6), on = 1;
     if (s == NONE) { e = n.error(); continue; }
     n.ioctl(s, (long)FIONBIO, &on);
     e = n.connect(s, &a, sizeof a) ? n.error() : 0;
@@ -375,7 +375,10 @@ int os_connect(const char *host, int port, const char *url, const volatile int *
       if (n.get_option(s, 0xFFFF, 0x1007, &err, &size)) err = n.error();
       if (err) e = err;
     }
-    if (!e) { n.ioctl(s, (long)FIONBIO, &off); LOG("[net] connected, port %d", port); if (used) *used = i; return (int)s; }
+    /* Leave the socket non-blocking. This unit can return WSAEWOULDBLOCK from a
+     * socket that was put back to blocking, and a TLS send then fails. Recv and
+     * send already wait with select. */
+    if (!e) { LOG("[net] connected, port %d", port); if (used) *used = i; return (int)s; }
     n.close(s);
     LOG("[net] address %d of %d: error %d", i + 1, count, e);
   }

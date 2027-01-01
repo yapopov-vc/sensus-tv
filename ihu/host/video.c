@@ -419,8 +419,15 @@ static DWORD taker(void *unused)
          * picture then stutters. A late picture with nothing newer due is still copied.
          * The old 160 ms drop is not used. */
         newer_due = late && next_ms && (int)(next_ms - clock) <= 0 && (int)(next_ms - ms) > 0;
-        if (!newer_due && picture_shown(ms) && keep(b, ms)) pictures_copied++;
-        else pictures_plain++;                         /* the buffer goes back at once, without a copy */
+        if (!newer_due && picture_shown(ms)) {
+          /* The row is short. Dropping a picture that is still waiting for the sound
+           * clock made the car drop more than a thousand pictures and the picture stutter.
+           * Wait until the screen has taken one. The sound is not slowed. */
+          u32 wait_from = GetTickCount();
+          while (frames_full() && picture_mode && GetTickCount() - wait_from < 200) Sleep(2);
+          if (keep(b, ms)) pictures_copied++;
+          else pictures_plain++;
+        } else pictures_plain++;                       /* the buffer goes back at once, without a copy */
       } else LOGD("[video] an empty buffer has come out, flags %x", b->flags);
       b->filled = 0; b->offset = 0; b->flags = 0;
       int e = picture_mode ? dec->fill(dec, b) : 0;

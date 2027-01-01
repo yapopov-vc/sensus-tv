@@ -9,7 +9,7 @@
 static struct { u8 *p; u32 n, cap, ms; int key; } slot[SLOTS];
 static u32 slot_in, slot_out;
 
-#define PICTURES 6
+#define PICTURES 8                                       /* the unit gives this app 32 MB; 8 pictures of 1024x576 fit */
 static struct { u8 *p; u32 ms; } row_of[PICTURES];
 static u32 row_room, made, seen, any_seen, decoded, skipped, row_drops;
 static int pic_w, pic_h;
@@ -139,6 +139,14 @@ int video_ready(void)
   int r;
   if (!ready) return 0;
   lock_in(&lk); r = (int)waiting(); lock_out(&lk);
+  return r;
+}
+
+int frames_full(void)
+{
+  int r;
+  if (!ready) return 0;
+  lock_in(&lk); r = row_full(); lock_out(&lk);
   return r;
 }
 

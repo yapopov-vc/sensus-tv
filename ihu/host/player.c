@@ -20,6 +20,7 @@
 enum { URL_MOST = 1024, PLAYLIST_MOST = 512 * 1024, SEGMENTS = 128, READ = 16384, POLL_MS = 300 };
 
 volatile int player_state;
+volatile int player_busy;                              /* the player thread is still inside a session */
 static lock lk;
 static char want_url[URL_MOST], trouble[160], step[80];
 static volatile int want_seq, stop_now, picture_on, play_count, paused;
@@ -370,6 +371,7 @@ static void begin(void)
   seek_gate = 0;
   video_copy_clear();
   picture_upload_clear();
+  frames_reset();
   segment_ms = shown_window = shown_rate = shown_total = 0;
   shown_tick = GetTickCount();
   decoder_w = decoder_h = 0;
@@ -536,10 +538,12 @@ static DWORD player_thread(void *unused)
     WaitForSingleObject(wake, 200);
     if (want_seq == seen) continue;
     lock_in(&lk); seen = want_seq; str_copy(url, sizeof url, want_url); stop_now = 0; lock_out(&lk);
-    if (!url[0]) { player_state = paused ? PLAYER_PAUSED : PLAYER_IDLE; continue; }
+    if (!url[0]) { player_busy = 0; player_state = paused ? PLAYER_PAUSED : PLAYER_IDLE; continue; }
+    player_busy = 1;
     if (mp4_is_url(url)) LOG("[player] a film, %u characters of address", (u32)strlen(url));
     else LOG("[player] a channel, %u characters of address", (u32)strlen(url));
     session(seen, url);
+    player_busy = 0;
     if (want_seq == seen && player_state == PLAYER_LOADING) player_state = PLAYER_ERROR;
   }
   return 0;

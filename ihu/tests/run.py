@@ -284,6 +284,14 @@ def pictures():
         bad.append('a picture time still drops the earlier times of pictures that have not come out')
     if 'newer_due' not in video:
         bad.append('a late picture that will not be shown is still copied')
+    if 'frames_full()' not in video or 'wait_from' not in video.split('static DWORD taker', 1)[-1]:
+        bad.append('a full picture row is not given time for the screen to take a picture')
+    logs = (root / 'host/logs.c').read_text()
+    if 'player_busy' not in logs or 'wait < 200' not in logs:
+        bad.append('the log send does not wait until the player thread has left the stream')
+    net = (root / 'host/os.c').read_text()
+    if 'FIONBIO, &off' in net:
+        bad.append('the connected socket is put back to blocking')
     shown = video.split('static int picture_shown', 1)[-1].split('static int keep', 1)[0]
     if '160' in shown:
         bad.append('the 160 ms late-picture drop is back')
