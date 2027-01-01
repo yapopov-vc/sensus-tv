@@ -43,6 +43,17 @@ try {
   if (gotNow.toString() !== now || gotBefore.toString() !== before) throw new Error("bytes changed");
   const missing = await fetch(`http://127.0.0.1:${port}/?code=ZZZZZZZZ`);
   if (missing.status !== 404) throw new Error("missing code");
+  let limited = 0;
+  for (let i = 0; i < 5; i++) {
+    const again = await fetch(`http://127.0.0.1:${port}/api/logs`, {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: envelope(now, before),
+    });
+    if (again.status === 429) limited++;
+    else if (again.status !== 200) throw new Error(`extra post ${again.status}`);
+  }
+  if (!limited) throw new Error("upload limit did not refuse a burst");
   console.log("receiver ok", code, createHash("sha256").update(gotNow).digest("hex").slice(0, 8));
 } finally {
   child.kill("SIGTERM");

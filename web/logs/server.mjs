@@ -5,6 +5,44 @@ import { sql } from "./db.mjs";
 const PORT = Number(process.env.PORT || 8787);
 const MOST = 512 * 1024;
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const UPLOADS_PER_IP = 4;
+const UPLOAD_WINDOW_MS = 60 * 60 * 1000;
+const LOOKUPS_PER_IP = 20;
+const LOOKUP_WINDOW_MS = 15 * 60 * 1000;
+const UPLOADS_GLOBAL = 12;
+const STORED_MOST = 40;
+const hits = new Map();
+let cleanedAt = 0;
+
+function clientKey(req) {
+  const forwarded = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+  if (/^[0-9a-fA-F:.]+$/.test(forwarded)) return forwarded;
+  return req.socket.remoteAddress || "unknown";
+}
+
+function allow(key, windowMs, max) {
+  const now = Date.now();
+  const kept = (hits.get(key) || []).filter((at) => now - at < windowMs);
+  if (kept.length >= max) {
+    hits.set(key, kept);
+    return false;
+  }
+  kept.push(now);
+  hits.set(key, kept);
+  if (hits.size > 2000) {
+    for (const [name, times] of hits) {
+      if (!times.some((at) => now - at < UPLOAD_WINDOW_MS)) hits.delete(name);
+    }
+  }
+  return true;
+}
+
+async function cleanup() {
+  const now = Date.now();
+  if (now - cleanedAt < 60 * 1000) return;
+  cleanedAt = now;
+  await sql("delete from log_drops where created_at < now() - interval '48 hours'");
+}
 
 function page(body) {
   return `<!doctype html>
@@ -93,6 +131,10 @@ const server = createServer(async (req, res) => {
         send(res, 200, "text/html; charset=utf-8", page(`<form method="get"><input name="code" maxlength="8" autocomplete="off"> <button>Открыть</button></form>`));
         return;
       }
+      if (!allow(`look:${clientKey(req)}`, LOOKUP_WINDOW_MS, LOOKUPS_PER_IP)) {
+        send(res, 429, "text/html; charset=utf-8", page(`<p class="err">Слишком много попыток. Подождите.</p>`));
+        return;
+      }
       const row = await dropOf(code);
       if (!row) {
         send(res, 404, "text/html; charset=utf-8", page(`<p class="err">Код не найден или уже истёк.</p><p><a href="/">Другой код</a></p>`));
@@ -108,6 +150,10 @@ const server = createServer(async (req, res) => {
     }
     const file = url.pathname.match(/^\/file\/([A-Z2-9]{8})\/(view\.log|view\.1\.log)$/);
     if (req.method === "GET" && file) {
+      if (!allow(`look:${clientKey(req)}`, LOOKUP_WINDOW_MS, LOOKUPS_PER_IP)) {
+        send(res, 429, "text/plain; charset=utf-8", "too many");
+        return;
+      }
       const row = await dropOf(file[1]);
       if (!row) {
         send(res, 404, "text/plain; charset=utf-8", "not found");
@@ -120,13 +166,24 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (req.method === "POST" && url.pathname === "/api/logs") {
+      const ip = clientKey(req);
+      if (!allow(`up:${ip}`, UPLOAD_WINDOW_MS, UPLOADS_PER_IP) || !allow("up:all", UPLOAD_WINDOW_MS, UPLOADS_GLOBAL)) {
+        send(res, 429, "application/json", JSON.stringify({ error: "too many" }));
+        req.destroy();
+        return;
+      }
       const buf = await readBody(req, 12 + MOST * 2);
       const drop = parseDrop(buf);
       if (!drop) {
         send(res, 400, "application/json", JSON.stringify({ error: "bad body" }));
         return;
       }
-      await sql("delete from log_drops where created_at < now() - interval '48 hours'");
+      await cleanup();
+      const stored = await sql("select count(*)::int as n from log_drops");
+      if ((stored[0]?.n || 0) >= STORED_MOST) {
+        send(res, 503, "application/json", JSON.stringify({ error: "full" }));
+        return;
+      }
       let code = "";
       for (let i = 0; i < 8 && !code; i++) {
         const candidate = newCode();
