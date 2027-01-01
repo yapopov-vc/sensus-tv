@@ -109,6 +109,7 @@ function smallest(list) {
 
 // The largest H.264 variant that fits inside the drawn frame.
 // If none fits, the smallest variant the decoder can open, to be scaled into the frame.
+// A 1920x1080 stream is not chosen when the playlist offers a smaller H.264 for this frame.
 // Null only when the playlist has no such H.264 variant.
 function chooseForFrame(list, frameWidth, frameHeight) {
     var fitted = pick(list, limitsForFrame(frameWidth, frameHeight));

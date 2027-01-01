@@ -290,7 +290,7 @@ static DWORD decoder(void *unused)
       open = bad = again = 0;
     }
     if (open > 0 && marked && frames_decoded() - before >= 30 && GetTickCount() - opened > 5000) mark(0);
-    if (open > 0 && fed >= 10 && frames_decoded() == before && GetTickCount() - opened > 6000) {
+    if (open > 0 && fed >= 3 && frames_decoded() == before && GetTickCount() - opened > 6000) {
       LOGE("[video] %u pictures went in and none has come out", fed);
       open = -1; video_state = VIDEO_BROKEN; shut(); mark(0);
     }
@@ -424,7 +424,10 @@ static DWORD taker(void *unused)
            * clock made the car drop more than a thousand pictures and the picture stutter.
            * Wait until the screen has taken one. The sound is not slowed. */
           u32 wait_from = GetTickCount();
-          while (frames_full() && picture_mode && GetTickCount() - wait_from < 200) Sleep(2);
+          /* Holding this output buffer while the row is full stalls the decoder, and the
+           * input queue of 64 then fills on 1024×576. Wait one picture time, then give the
+           * buffer back. The old 160 ms drop of a late picture is not used. */
+          while (frames_full() && picture_mode && GetTickCount() - wait_from < 40) Sleep(2);
           if (keep(b, ms)) pictures_copied++;
           else pictures_plain++;
         } else pictures_plain++;                       /* the buffer goes back at once, without a copy */

@@ -7,6 +7,7 @@
 #include "os.h"
 #include "http.h"
 #include "net.h"
+#include "player.h"
 #include "bearssl.h"
 
 enum { JOBS = 8, URL_MOST = 1024, PAGE_MOST = 4 * 1024 * 1024 };
@@ -108,6 +109,9 @@ static void fetch_job(void *arg)
   char path[URL_MOST];
   http *h = http_new(&nothing);
   if (!h) { str_copy(j->err, sizeof j->err, "нет памяти"); __atomic_store_n(&j->state, 2, __ATOMIC_RELEASE); return; }
+  /* The unit serves one host at a time. A channel change asks for the next playlist while the
+   * player is still leaving the previous host. Wait until that host is left, then fetch. */
+  for (int wait = 0; wait < 80 && player_leaving() && player_busy; wait++) Sleep(100);
   if (!split(j->url, &s, path, sizeof path)) str_copy(j->err, sizeof j->err, "адрес не читается");
   else {
     j->text = fetch_text(h, &s, path, &j->n, &j->status, j->err, sizeof j->err, j->url, sizeof j->url);

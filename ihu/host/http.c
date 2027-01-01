@@ -5,6 +5,7 @@
 #include "bearssl.h"
 
 #define WAIT 15000u
+#define POST_WAIT 20000u
 typedef struct {
   br_ssl_client_context cc;
   br_x509_minimal_context full;
@@ -24,8 +25,18 @@ struct http {
   u32 left;
   int keep, first_chunk;
   int tls_io;                                            /* 1 send, 2 closed, 3 recv, 4 timeout; 0 if BearSSL set the error */
+  int post_timed;                                        /* 1: the POST wait started after a finished handshake */
+  u32 post_began;
   char err[200], location[1024];
 };
+static u32 wait_ms(http *h)
+{
+  u32 gone;
+  if (!h->post_timed) return WAIT;
+  gone = os_ticks() - h->post_began;
+  if (gone >= POST_WAIT) return 200;
+  return POST_WAIT - gone;
+}
 
 int server_parse(server *s, const char *t)
 {
@@ -150,7 +161,7 @@ static int raw_write(http *h, const char *p, u32 n)
   if (!h->at.tls) return os_send(h->sock, (const u8 *)p, n);
   while (n) {
     size_t k;
-    if (tls_until(h, BR_SSL_SENDAPP, WAIT) <= 0) return -1;
+    if (tls_until(h, BR_SSL_SENDAPP, wait_ms(h)) <= 0) return -1;
     u8 *b = br_ssl_engine_sendapp_buf(&h->t->cc.eng, &k);
     if (k > n) k = n;
     memcpy(b, p, k);
@@ -158,7 +169,7 @@ static int raw_write(http *h, const char *p, u32 n)
     p += k; n -= (u32)k;
   }
   br_ssl_engine_flush(&h->t->cc.eng, 0);
-  return tls_until(h, BR_SSL_SENDAPP | BR_SSL_RECVAPP, WAIT) == 1 ? 0 : -1;
+  return tls_until(h, BR_SSL_SENDAPP | BR_SSL_RECVAPP, wait_ms(h)) == 1 ? 0 : -1;
 }
 
 void http_close(http *h) { if (h->open) os_close(h->sock); h->open = 0; h->how = ENDED; }
@@ -214,6 +225,9 @@ static int connect_to(http *h, const server *s)
       continue;
     }
     os_log("[net] secure connection after %u ms, certificate %s", os_ticks() - began, s->check ? "checked" : "not checked");
+    /* A finished handshake keeps its own POST wait. Handshake retries stay in this function
+     * and do not start that wait. */
+    if (h->post_timed) h->post_began = os_ticks();
     return 1;
   }
 }
@@ -222,7 +236,7 @@ static int connect_to(http *h, const server *s)
 static int next_byte(http *h)
 {
   if (h->in_at == h->in_n) {
-    int r = raw_read(h, h->in, sizeof h->in, WAIT);
+    int r = raw_read(h, h->in, sizeof h->in, wait_ms(h));
     if (r <= 0) return -1;
     h->in_at = 0; h->in_n = (u32)r;
   }
@@ -316,7 +330,11 @@ int http_ask(http *h, const server *s, const char *method, const char *path, con
 int http_send(http *h, const server *s, const char *method, const char *path, const char *headers, const char *type, const u8 *body, u32 body_n)
 {
   u32 t = os_ticks();
-  int fresh = 0, status = ask_it(h, s, method, path, headers, type, body, body_n, &fresh);
+  int fresh = 0, status;
+  h->post_timed = 1;
+  h->post_began = os_ticks();
+  status = ask_it(h, s, method, path, headers, type, body, body_n, &fresh);
+  h->post_timed = 0;
   tell(method, path, status, os_ticks() - t, fresh);
   return status;
 }
@@ -350,7 +368,7 @@ int http_read(http *h, u8 *p, u32 n, u32 ms)
 void http_done(http *h) { if (h->how != ENDED || !h->keep) http_close(h); }
 const char *http_error(http *h) { return h->err[0] ? h->err : "The connection to the server was lost."; }
 const char *http_location(http *h) { return h && h->location[0] ? h->location : ""; }
-http *http_new(const volatile int *stop) { http *h = os_alloc(sizeof *h); if (h) { h->stop = stop; h->how = ENDED; } return h; }
+http *http_new(const volatile int *stop) { http *h = os_alloc(sizeof *h); if (h) { memset(h, 0, sizeof *h); h->stop = stop; h->how = ENDED; } return h; }
 
 static int place_of(const server *from, const char *path, const char *to, server *s, char *out, int cap)
 {

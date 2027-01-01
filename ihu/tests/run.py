@@ -286,6 +286,8 @@ def pictures():
         bad.append('a late picture that will not be shown is still copied')
     if 'frames_full()' not in video or 'wait_from' not in video.split('static DWORD taker', 1)[-1]:
         bad.append('a full picture row is not given time for the screen to take a picture')
+    if 'wait_from < 200' in video.split('static DWORD taker', 1)[-1]:
+        bad.append('the picture thread still holds a decoder buffer for 200 ms')
     logs = (root / 'host/logs.c').read_text()
     if 'player_busy' not in logs or 'wait < 200' not in logs:
         bad.append('the log send does not wait until the player thread has left the stream')
@@ -297,6 +299,18 @@ def pictures():
         bad.append('the 160 ms late-picture drop is back')
     if 'GetTickCount() - began > 8000' not in player or 'the segment is left, the next one is asked' not in player:
         bad.append('a segment that answers and then gives no body still holds the channel')
+    if 'player_leaving' not in (root / 'host/net.c').read_text():
+        bad.append('the next playlist is asked before the previous host is left')
+    if 'frames_queued() >= 48' not in player:
+        bad.append('the player does not keep the decoder queue from filling')
+    watch = player.split('void player_watch', 1)[-1].split('void player_picture', 1)[0]
+    if 'video_pushed < 8' not in watch:
+        bad.append('the decoder is restarted before a first picture has had time to come out')
+    http = (root / 'host/http.c').read_text()
+    if 'POST_WAIT' not in http or 'post_timed' not in http or 'post_began = os_ticks()' not in http:
+        bad.append('a finished handshake does not keep its own POST wait')
+    if 'sensus-logs.apps.grok.bot' not in logs:
+        bad.append('the log receiver address changed')
     return bad
 
 

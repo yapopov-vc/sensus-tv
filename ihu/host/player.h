@@ -8,6 +8,7 @@ extern "C" {
 enum { PLAYER_IDLE, PLAYER_LOADING, PLAYER_PLAYING, PLAYER_PAUSED, PLAYER_ERROR };
 extern volatile int player_state;
 extern volatile int player_busy;                       /* 1 while the player thread still holds the stream */
+int player_leaving(void);                              /* 1 while that thread is still leaving the previous host */
 void player_start(void);                               /* once */
 void player_play(const char *url);                     /* an HLS master or media playlist, http or https */
 void player_stop(void);
