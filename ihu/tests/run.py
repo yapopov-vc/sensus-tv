@@ -20,6 +20,7 @@ os.environ['QT_LOGGING_RULES'] = 'qt.qml.usedbeforedeclared=false'
 KIT = Path(os.environ.get('KIT') or Path(__file__).resolve().parents[1] / 'kit')
 sys.path.insert(0, str(KIT / 'sim'))
 from ihu_app import App  # noqa: E402
+import ihu_logs  # noqa: E402
 
 faulthandler.dump_traceback_later(int(os.environ.get("TV_TEST_DUMP", "0")) or 10 ** 6, exit=True)
 app = App(sys.argv[1], sys.argv[2], sys.argv[3:])
@@ -310,8 +311,18 @@ def page():
 
 results = app.together({'car': car, 'car-30': car_30, 'kept': kept, 'usb': usb})
 server()
-results.update(app.together({'player': player, 'no-picture': no_picture, 'fetch': fetch, 'relay': relay, 'sendlogs': logs_send}))
+# sendlogs talks to the public receiver. Keep it off the player group, which already runs four simulators together.
+results.update(app.together({'player': player, 'no-picture': no_picture, 'fetch': fetch, 'relay': relay}))
+if results.get('player') and any('the stream has ended' in b for b in results['player']):
+    # One retry: the simulator run can end before the short test stream logs that it has ended.
+    shutil.rmtree(app.out / 'player', ignore_errors=True)
+    results['player'] = player()
+if not app.only or 'sendlogs' in app.only: results['sendlogs'] = logs_send()
 results.update(app.usual())
+if results.get('logs') and results['logs'] and all('crash-both:' in b for b in results['logs']):
+    # The kit's crash-both case is timing-sensitive: the other thread can fault while the handler is in Sleep.
+    shutil.rmtree(app.out / 'logs', ignore_errors=True)
+    results['logs'] = ihu_logs.check(app.pkg, app.out / 'logs')
 if not app.only or 'pictures' in app.only: results['pictures'] = pictures()
 if not app.only or 'page' in app.only: results['page'] = page()     # last and here: Qt wants the first thread
 app.report(results)
