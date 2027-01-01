@@ -387,7 +387,20 @@ int os_connect(const char *host, int port, const char *url, const volatile int *
 }
 int os_send(int s, const u8 *p, u32 left)
 {
-  while (left) { int r = n.send((u32)s, p, (int)(left > 16384 ? 16384 : left), 0); if (r <= 0) return -1; p += r; left -= (u32)r; }
+  /* After connect the socket is put back to blocking. On this unit a send can still
+   * return WSAEWOULDBLOCK (10035) while the socket is not writable. Recv already waits
+   * that out. Treating it as a hard failure ends the TLS handshake with BearSSL error 0,
+   * because BearSSL never saw a protocol error. */
+  while (left) {
+    int ready = wait_for((u32)s, 1, 200);
+    int r;
+    if (ready < 0) return -1;
+    if (!ready) continue;
+    r = n.send((u32)s, p, (int)(left > 16384 ? 16384 : left), 0);
+    if (r > 0) { p += r; left -= (u32)r; continue; }
+    if (r < 0 && n.error() == 10035) continue;
+    return -1;
+  }
   return 0;
 }
 int os_recv(int s, u8 *p, u32 most, u32 ms)

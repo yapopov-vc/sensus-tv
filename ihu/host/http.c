@@ -23,6 +23,7 @@ struct http {
   enum { LENGTH, CHUNKS, TILL_CLOSED, ENDED } how;
   u32 left;
   int keep, first_chunk;
+  int tls_io;                                            /* 1 send, 2 closed, 3 recv, 4 timeout; 0 if BearSSL set the error */
   char err[200], location[1024];
 };
 
@@ -109,19 +110,20 @@ static const char *tls_words(int e)
 static int tls_until(http *h, unsigned state, u32 ms)
 {
   br_ssl_engine_context *e = &h->t->cc.eng;
+  h->tls_io = 0;
   for (u32 t = os_ticks(); ; ) {
     unsigned s = br_ssl_engine_current_state(e);
     size_t n;
-    if (s == BR_SSL_CLOSED) return br_ssl_engine_last_error(e) ? -1 : 0;
-    if (s & BR_SSL_SENDREC) { u8 *p = br_ssl_engine_sendrec_buf(e, &n); if (os_send(h->sock, p, (u32)n)) return -1; br_ssl_engine_sendrec_ack(e, n); continue; }
+    if (s == BR_SSL_CLOSED) { if (!br_ssl_engine_last_error(e)) h->tls_io = 2; return br_ssl_engine_last_error(e) ? -1 : 0; }
+    if (s & BR_SSL_SENDREC) { u8 *p = br_ssl_engine_sendrec_buf(e, &n); if (os_send(h->sock, p, (u32)n)) { h->tls_io = 1; return -1; } br_ssl_engine_sendrec_ack(e, n); continue; }
     if (s & state) return 1;
-    if (!(s & BR_SSL_RECVREC)) return -1;
+    if (!(s & BR_SSL_RECVREC)) { h->tls_io = 3; return -1; }
     u8 *p = br_ssl_engine_recvrec_buf(e, &n);
     int r = os_recv(h->sock, p, (u32)n, ms < 200 ? ms : 200);
     if (r > 0) { br_ssl_engine_recvrec_ack(e, (size_t)r); continue; }
-    if (r == 0) return 0;
-    if (r == -1 || (h->stop && *h->stop)) return -1;
-    if (os_ticks() - t >= ms) return -2;
+    if (r == 0) { h->tls_io = 2; return 0; }
+    if (r == -1 || (h->stop && *h->stop)) { h->tls_io = 3; return -1; }
+    if (os_ticks() - t >= ms) { h->tls_io = 4; return -2; }
   }
 }
 static int raw_read(http *h, u8 *p, u32 n, u32 ms)
@@ -168,7 +170,7 @@ static int connect_to(http *h, const server *s)
   h->at = *s; h->in_at = h->in_n = 0; h->reused = 0;
   if (s->tls && s->check) { load_roots(); if (!root_count) { str_copy(h->err, sizeof h->err, "The app's certificate list is missing. Please reinstall the app."); return 0; } }
   fmt(url, sizeof url, "%s://%s:%d/", s->tls ? "https" : "http", s->host, s->port);
-  int skip = 0, used = 0;
+  int skip = 0, used = 0, again = 0;
   char tls_err[200];
   tls_err[0] = 0;
   for (;;) {
@@ -194,14 +196,21 @@ static int connect_to(http *h, const server *s)
     os_random(seed, sizeof seed);
     br_ssl_engine_inject_entropy(&t->cc.eng, seed, sizeof seed);
     u32 began = os_ticks();
+    h->tls_io = 0;
     if (!br_ssl_client_reset(&t->cc, s->host, 0) || tls_until(h, BR_SSL_SENDAPP, WAIT) != 1) {
       int e = br_ssl_engine_last_error(&t->cc.eng);
-      os_log("[net] TLS failed, error %d, address %d", e, used + 1);
-      fmt(tls_err, sizeof tls_err, "%s (%d)", tls_words(e), e);
+      const char *io = h->tls_io == 1 ? "send" : h->tls_io == 2 ? "closed" : h->tls_io == 3 ? "recv" : h->tls_io == 4 ? "timeout" : "";
+      os_log("[net] TLS failed, error %d, address %d%s%s", e, used + 1, io[0] ? ", " : "", io);
+      if (e || !io[0]) fmt(tls_err, sizeof tls_err, "%s (%d)", tls_words(e), e);
+      else fmt(tls_err, sizeof tls_err, "%s (%d, %s)", tls_words(e), e, io);
       str_copy(h->err, sizeof h->err, tls_err);
       http_close(h);
-      skip = used + 1;
       if (h->stop && *h->stop) return 0;
+      /* Error 0 is an I/O stop, not a certificate refusal. Try the same address once more
+       * before the next address: the player may still have been leaving the previous host. */
+      if (!e && !again) { again = 1; os_sleep(400); continue; }
+      again = 0;
+      skip = used + 1;
       continue;
     }
     os_log("[net] secure connection after %u ms, certificate %s", os_ticks() - began, s->check ? "checked" : "not checked");

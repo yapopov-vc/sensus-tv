@@ -7,6 +7,7 @@
 #include "http.h"
 #include "logs.h"
 #include "tile.h"
+#include "player.h"
 
 #ifndef LOG_RECEIVER
 #define LOG_RECEIVER "https://sensus-logs.apps.grok.bot"
@@ -153,6 +154,15 @@ static void send_job(void *arg)
     logs.state = LOGS_ERROR;
     goto out;
   }
+  /* Opening the log page asks the player to stop. That stop is asynchronous: the player
+   * thread can still be in a read on the previous host. The unit serves one registered
+   * host at a time, so the log send waits until that thread has left the stream. */
+  for (int wait = 0; wait < 50; wait++) {
+    int st = player_state;
+    if (st != PLAYER_LOADING && st != PLAYER_PLAYING) break;
+    Sleep(100);
+  }
+  LOG("[logs] player state %d before send", player_state);
   /* -1 means the HTTP client got no status. Retry: the first name lookup can fail,
    * and the host change after playback can miss the first connect. */
   for (int attempt = 0; attempt < 3; attempt++) {
