@@ -360,8 +360,11 @@ static int read_segment(http *h, const char *url, int seq)
   set_step("сегмент");
   {
     int waits = 0;
+    u32 began = GetTickCount();
     for (;;) {
       int r;
+      /* A channel change on the car got 200 for the first segment and then stayed silent. A segment that stops arriving is closed. */
+      if (GetTickCount() - began > 20000) { http_close(h); LOG("[player] the segment stopped arriving"); return 0; }
       mark = GetTickCount();
       r = http_read(h, read_buf, READ, 15000);
       net_ms += GetTickCount() - mark;
@@ -369,6 +372,7 @@ static int read_segment(http *h, const char *url, int seq)
       if (r == -2 && !stopped(seq) && ++waits < 4) continue;
       if (r < 0 || stopped(seq)) { http_close(h); return 0; }
       waits = 0;
+      began = GetTickCount();
       bytes_read += (u32)r;
       ts_push(&demux, read_buf, (u32)r);
     }
@@ -553,7 +557,7 @@ int player_can_seek(void) { return mp4_can_seek(); }
 void player_watch(void)
 {
   u32 out = 0, copied = 0, plain = 0;
-  static u32 live_copied, live_shown, live_mark, live_clock, live_restart;
+  static u32 live_shown, live_mark, live_clock, live_restart;
   if (paused) return;
   /* Sound kept playing while the picture stood still. Watch the pictures that were copied
    * for the screen, and the pictures the screen actually showed. The decoder can keep
@@ -564,8 +568,8 @@ void player_watch(void)
     video_picture_stats(&out, &copied, &plain);
     (void)out;
     (void)plain;
-    if (!live_mark || copied != live_copied || shown_total != live_shown) {
-      live_copied = copied;
+    /* Copies can keep rising after the screen has stopped showing new pictures. Watch the pictures shown. */
+    if (!live_mark || shown_total != live_shown) {
       live_shown = shown_total;
       live_mark = GetTickCount();
       live_clock = player_clock();

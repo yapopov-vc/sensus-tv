@@ -285,18 +285,25 @@ static void look(void *p)
   else while (l->count < 6 && h->list[l->count]) { memcpy(&l->ip[l->count], h->list[l->count], 4); l->count++; }
   if (__atomic_add_fetch(&l->left, 1, __ATOMIC_ACQ_REL) == 2) ihu_free(l);
 }
+static lock name_lock;
+static int name_lock_ready;
 static int find(const char *host, u32 *ip, const volatile int *stop, int *e)
 {
   int count = 0;
   *e = -2;
   if (number_address(host, ip)) return 1;
+  /* The unit name lookup is not safe from several threads at once. A film opens several ranges,
+   * and those lookups then failed with the name not found while a single channel lookup worked. */
+  if (!name_lock_ready) { lock_init(&name_lock); name_lock_ready = 1; }
+  lock_in(&name_lock);
   lookup *l = ihu_alloc(sizeof *l);
-  if (!l) return 0;
+  if (!l) { lock_out(&name_lock); return 0; }
   str_copy(l->host, sizeof l->host, host);
   os_thread("name", look, l);
   for (u32 t = GetTickCount(); GetTickCount() - t < 15000 && !(stop && *stop); Sleep(20))
     if (__atomic_load_n(&l->left, __ATOMIC_ACQUIRE)) { count = l->count; *e = l->e; memcpy(ip, l->ip, sizeof l->ip); break; }
   if (__atomic_add_fetch(&l->left, 1, __ATOMIC_ACQ_REL) == 2) ihu_free(l);
+  lock_out(&name_lock);
   return count;
 }
 
@@ -313,7 +320,7 @@ static void ask_leave(const char *url, int port)
   if (!str_eq(leave_for, url)) { if (permit_ask(url)) str_copy(leave_for, sizeof leave_for, url); }      /* refused: tried all the same, the firewall's rule may be enough */
   lock_out(&leave_lock);
 }
-void net_start(void) { lock_init(&leave_lock); }
+void net_start(void) { lock_init(&leave_lock); lock_init(&name_lock); name_lock_ready = 1; }
 static void leave_later(void *unused)                  /* the framework serves one at a time: it is not kept while nothing uses it */
 {
   (void)unused;

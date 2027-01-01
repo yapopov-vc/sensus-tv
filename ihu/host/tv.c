@@ -242,7 +242,7 @@ static void fetch_replies(void)
     wu[k] = 0; we[e] = 0;
     if (text) {
       /* Widening a large body to UTF-16, then to JSON, has restarted the unit after a finished check. */
-      if (n > 768 * 1024) {
+      if (n > 4 * 1024 * 1024) {
         os_free(text);
         text = 0;
         n = 0;
@@ -518,7 +518,9 @@ void on_start(void)
 
 void on_fast(void)
 {
-  if (player_frames()) tile_redraw();
+  /* The car log kept copying pictures after the screen had stopped taking them. Ask for the draw while a picture is on. */
+  if (shown && area.picture && (player_state == PLAYER_PLAYING || player_state == PLAYER_LOADING)) tile_redraw();
+  else if (player_frames()) tile_redraw();
 }
 
 void on_beat(void)

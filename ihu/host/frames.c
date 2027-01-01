@@ -157,7 +157,12 @@ const u8 *video_take(u32 ms, const u8 **uv, int *w, int *h, int *fresh)
   *fresh = 0;
   if (!ready) return 0;
   lock_in(&lk);
-  /* A due picture is shown, including a late one. Older waiting pictures that are also due are skipped. */
+  /* A due picture is shown, including a late one. Older waiting pictures that are also due are skipped.
+   * A picture more than two seconds ahead of the sound clock is not kept at the head of the row:
+   * the car log showed copies continuing while the screen stayed on one frame. */
+  while (waiting() && (int)(row_of[(seen + 1) % PICTURES].ms - ms) > 2000) {
+    seen++; skipped++;
+  }
   for (int steps = 0; waiting() && (!any_seen || (int)(row_of[(seen + 1) % PICTURES].ms - ms) <= 0); steps++) {
     seen++; any_seen = 1; *fresh = 1; if (steps) skipped++;
   }

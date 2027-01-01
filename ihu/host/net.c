@@ -9,7 +9,7 @@
 #include "net.h"
 #include "bearssl.h"
 
-enum { JOBS = 8, URL_MOST = 1024, PAGE_MOST = 768 * 1024 };
+enum { JOBS = 8, URL_MOST = 1024, PAGE_MOST = 4 * 1024 * 1024 };
 
 typedef struct {
   volatile int state;                                  /* 0 free, 1 at work, 2 done */
@@ -48,7 +48,9 @@ static void where_url(const server *s, const char *path, char *out, int cap)
 }
 
 /* Read a page request. A gzip body is refused on the first bytes: the imported guide answered as
- * gzip and the check never finished before the unit restarted. */
+ * gzip and the check never finished before the unit restarted. The body is read in pieces. A playlist
+ * the unit already held, 2573470 bytes, must come through. The stop is only past 4 MB, where widening
+ * the answer would not fit the 32 MB process. The page keeps at most 16000 entries. */
 static u8 *fetch_text(http *h, const server *s, const char *path, u32 *n, int *status, char *err, int err_cap, char *final_url, int final_cap)
 {
   server at = *s;
@@ -81,7 +83,7 @@ static u8 *fetch_text(http *h, const server *s, const char *path, u32 *n, int *s
       return 0;
     }
     if (cap - *n > 1) continue;
-    if (*n + 1 >= PAGE_MOST || cap >= PAGE_MOST) { http_close(h); os_free(p); *n = 0; str_copy(err, err_cap, "ответ слишком большой"); return 0; }
+    if (*n + 1 >= PAGE_MOST || cap >= PAGE_MOST) { http_close(h); os_free(p); *n = 0; if (status) *status = 0; str_copy(err, err_cap, "ответ слишком большой"); return 0; }
     {
       u32 next = cap * 2;
       if (next > PAGE_MOST) next = PAGE_MOST;
