@@ -87,7 +87,10 @@ Item {
     property bool opening: false            // master playlist or film is still being opened
     property int tab: 0
     // A tab change has to leave the watch screen, including when the host sets tab itself.
+    // The channel tab also closes a series page that is still open after watch.
     onTabChanged: {
+        if (tab === 0)
+            closeSeriesPage();
         if (!watching)
             return;
         if (filmWatch) {
@@ -167,12 +170,17 @@ Item {
             lastLiveKey = model.lastLive;
         else if (key && indexOfKey(key) >= 0)
             lastLiveKey = key;
+        // A saved series or film must not open on the watch screen. That hid Каналы
+        // and made the next channel start play the same episode again.
         if (key && filmByKey(key)) {
-            var places = model.places || ({});
-            if (places[key] > 0)
-                resumeFilm(filmByKey(key));
-            else
-                watchFilm(filmByKey(key));
+            tab = 0;
+            watching = false;
+            filmWatch = false;
+            if (lastLiveKey && indexOfKey(lastLiveKey) >= 0)
+                currentKey = lastLiveKey;
+            else if (channels.length > 0)
+                currentKey = channels[0].key;
+            logLine("[page] start keeps the channel list; last item is a film");
         } else if (key) {
             lastLiveKey = key;
             tune(indexOfKey(key));
@@ -740,6 +748,19 @@ Item {
         playChannel(film);
     }
 
+    function closeSeriesPage() {
+        if (seriesView)
+            seriesView.closeBrowse();
+        if (filmsView)
+            filmsView.closeBrowse();
+    }
+
+    function showChannels() {
+        logLine("[page] channels");
+        closeSeriesPage();
+        tab = 0;
+    }
+
     function leaveWatch() {
         savePlace();
         pendingSeek = 0;
@@ -753,7 +774,12 @@ Item {
         chosenBandwidth = 0;
         video.stop();
         wantsStop();
+        logLine("[page] back");
         if (filmWatch) {
+            var series = false;
+            var film = filmByKey(currentKey);
+            if (film && Vod.seriesOf(film))
+                series = true;
             filmWatch = false;
             filmRefuse = "";
             if (channels.length && indexOfKey(currentKey) < 0) {
@@ -762,16 +788,34 @@ Item {
                 else
                     currentKey = channels[0].key;
             }
+            closeSeriesPage();
+            return series;
         }
+        return false;
+    }
+
+    function leaveToList() {
+        var series = leaveWatch();
+        if (series)
+            showChannels();
+        else if (tab === 1 || tab === 2)
+            closeSeriesPage();
     }
 
     function openTab(index) {
         videoOnly = false;
         if (page !== "")
             closePages();
+        logLine("[page] tab " + index);
         if (watching)
             leaveWatch();
-        tab = index;
+        if (index === 0)
+            showChannels();
+        else {
+            if (index !== 2)
+                closeSeriesPage();
+            tab = index;
+        }
     }
 
     function resumeFilm(film) {
@@ -1122,7 +1166,7 @@ Item {
                 width: 160
                 pixels: Theme.sizeSmall
                 label: "К списку"
-                onTapped: root.leaveWatch()
+                onTapped: root.leaveToList()
             }
         }
 
@@ -1133,7 +1177,7 @@ Item {
             y: nowBar.y + nowBar.height + 8
             width: 180
             label: "К списку"
-            onTapped: root.leaveWatch()
+            onTapped: root.leaveToList()
         }
 
         Rectangle {
@@ -1172,11 +1216,9 @@ Item {
                 primary: true
                 label: "Смотреть"
                 onTapped: {
-                    if (root.current && !root.filmWatch) {
-                        root.watching = true;
-                        root.playChannel(root.current);
+                    if (root.current && !root.current.film && root.indexOfKey(root.currentKey) >= 0) {
+                        root.tune(root.currentIndex);
                     } else if (root.channels.length) {
-                        root.watching = true;
                         root.tune(0);
                     }
                 }
@@ -1215,7 +1257,7 @@ Item {
                 channels: root.channels
                 currentKey: root.currentKey
                 offerGuide: false
-                onPicked: { root.currentKey = root.channels[index].key; root.lastLiveKey = root.currentKey; root.model.lastLive = root.currentKey; root.save(); }
+                onPicked: root.tune(index)
                 onAddPlaylist: root.openPage("add")
                 onFavoriteToggled: {
                     Sources.toggleFavorite(root.model, root.channels[index].key);
@@ -1224,6 +1266,7 @@ Item {
                 }
             }
             FilmsView {
+                id: filmsView
                 anchors.fill: parent
                 visible: root.tab === 1
                 mode: "films"
@@ -1233,8 +1276,10 @@ Item {
                 onWatch: root.watchFilm(film)
                 onResume: root.resumeFilm(film)
                 onAddPlaylist: root.openPage("add")
+                onChannelsWanted: root.openTab(0)
             }
             FilmsView {
+                id: seriesView
                 anchors.fill: parent
                 visible: root.tab === 2
                 mode: "series"
@@ -1244,6 +1289,7 @@ Item {
                 onWatch: root.watchFilm(film)
                 onResume: root.resumeFilm(film)
                 onAddPlaylist: root.openPage("add")
+                onChannelsWanted: root.openTab(0)
             }
             SourcesView {
                 anchors.fill: parent

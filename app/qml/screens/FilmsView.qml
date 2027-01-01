@@ -17,6 +17,11 @@ Item {
     signal watch(var film)
     signal resume(var film)
     signal addPlaylist()
+    signal channelsWanted()
+    function closeBrowse() {
+        card = null;
+        openSeries = null;
+    }
     property var places: ({})
     function resumeMs(key) {
         return places && places[key] ? places[key] : 0;
@@ -133,7 +138,11 @@ Item {
                 y: 8
                 width: 180
                 label: "К списку"
-                onTapped: view.openSeries = null
+                onTapped: {
+                    view.openSeries = null;
+                    if (view.mode === "series")
+                        view.channelsWanted();
+                }
             }
             Text {
                 anchors.left: parent.left
@@ -228,7 +237,11 @@ Item {
             }
             SensusButton {
                 label: "К списку"
-                onTapped: view.card = null
+                onTapped: {
+                    view.card = null;
+                    if (view.mode === "series")
+                        view.channelsWanted();
+                }
             }
         }
     }

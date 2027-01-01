@@ -272,9 +272,44 @@ def page():
     if p.bad: return p.result()
     p.hear('saved', 'wantsPlay', 'wantsFetch', 'wantsUsbScan', 'logLine', 'wantsSendLogs')
     catalog = (app.pkg / 'qml/sources.json').read_text()
+    series_key = 'pack:archive-films|https://archive.org/download/TheVigilantesAreComingChapter1/VrC1_512kb.mp4'
+    p.set('stored', json.dumps({'version': 1, 'sources': [{'id': 'pack:ru-vgtrk', 'kind': 'pack', 'packId': 'ru-vgtrk',
+        'name': 'ВГТРК', 'enabled': True}], 'favorites': {}, 'last': series_key, 'nextId': 1}))
     p.set('catalogText', catalog)
     p.place(10, 56, 748, 856, 1)
     p.expect('channels from the catalog', len(p.get('channels').toVariant()) if hasattr(p.get('channels'), 'toVariant') else len(p.get('channels')), 3)
+    p.expect('a saved series does not take the watch screen', p.get('watching'), False)
+    p.expect('start stays on the channel tab', p.get('tab'), 0)
+    films = p.get('films').toVariant() if hasattr(p.get('films'), 'toVariant') else p.get('films')
+    series = None
+    for film in films:
+        if film.get('key') == series_key:
+            series = film
+            break
+    p.expect('the saved series is in the library', series is not None, True)
+    def qml(code):
+        from PySide6.QtQml import QQmlEngine, QQmlExpression
+        expr = QQmlExpression(QQmlEngine.contextForObject(p.root), p.root, code)
+        expr.evaluate()
+        p.app.processEvents()
+        if expr.hasError():
+            p.bad.append('qml ' + code + ': ' + expr.error().toString())
+    if series:
+        qml("watchFilm(filmByKey('" + series_key + "'))")
+        p.expect('opening the series enters watch', p.get('watching'), True)
+        p.expect('the series watch is on Сериалы', p.get('tab'), 2)
+        qml('openTab(0)')
+        p.expect('Каналы leaves series watch', p.get('watching'), False)
+        p.expect('Каналы shows the channel tab', p.get('tab'), 0)
+        channels = p.get('channels').toVariant() if hasattr(p.get('channels'), 'toVariant') else p.get('channels')
+        qml('tune(0)')
+        p.expect('a channel start plays that channel', p.get('currentKey'), channels[0]['key'])
+        p.expect('a channel start is not the saved series', p.get('filmWatch'), False)
+        qml("watchFilm(filmByKey('" + series_key + "'))")
+        qml('leaveToList()')
+        p.expect('К списку leaves series watch', p.get('watching'), False)
+        p.expect('К списку reaches channels', p.get('tab'), 0)
+        qml('tune(0)')
     asked = [t for t in p.told if t[0] == 'wantsFetch']
     p.expect('the stream is asked for first', len(asked) > 0, True)
     if asked:                                          # as the host answers in this build: no network, so the channel's own address
