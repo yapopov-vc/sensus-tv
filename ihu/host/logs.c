@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Send this run's view.log and the previous view.1.log to the project's receiver.
  * The bytes go as they are. The car shows the short code the receiver returns.
- * The receiver address is filled in only after that HTTPS page is public. */
+ * The receiver is the public HTTPS page. The car shows the code from that page. */
 #include "unit.h"
 #include "os.h"
 #include "http.h"
@@ -9,7 +9,7 @@
 #include "tile.h"
 
 #ifndef LOG_RECEIVER
-#define LOG_RECEIVER ""
+#define LOG_RECEIVER "https://sensus-logs.apps.grok.bot"
 #endif
 
 enum { LOG_MOST = 512 * 1024 };

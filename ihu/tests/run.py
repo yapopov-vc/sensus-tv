@@ -181,23 +181,24 @@ def fetch():
 
 
 def logs_send():
-    """the previous log stays as it was; the send reads both files and stops when no receiver is set"""
+    """the previous log stays as it was; the send reads both files and tells the page"""
     marker = b'planted-before-log\n'
     def plant(root):
         installed(root)
         folder = root / 'HDD3/homebrew/logs/SensusTV'
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'view.log').write_bytes(marker)
-    log, bad, root = app.unit('sendlogs', '--state 0.3,4 --signal 1,wantsSendLogs --exit-after 4', before=plant)
+    log, bad, root = app.unit('sendlogs', '--state 0.3,4 --signal 1,wantsSendLogs --exit-after 12', before=plant)
     before = root / 'HDD3/homebrew/logs/SensusTV/view.1.log'
     if not before.exists() or before.read_bytes() != marker:
         bad.append('view.1.log is not the log that was there before this run')
     if '[logs] read view.log ' not in log or 'view.1.log 19 bytes' not in log:
         bad.append('the two log files were not read')
-    if 'адрес приёмника ещё не задан' not in log:
-        bad.append('the send did not stop without a receiver')
-    if 'main.qml gets logSend {"state":"error"' not in log:
-        bad.append('the page was not told that the send stopped')
+    if 'https://sensus-logs.apps.grok.bot' not in (app.pkg / 'SensusTV.exe').read_bytes().decode('latin1'):
+        bad.append('the receiver address is not in the program')
+    told = 'main.qml gets logSend {"state":"sent"' in log or 'main.qml gets logSend {"state":"error"' in log
+    if not told:
+        bad.append('the page was not told how the send ended')
     return bad
 
 
