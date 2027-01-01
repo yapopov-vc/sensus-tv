@@ -189,7 +189,7 @@ def logs_send():
         folder = root / 'HDD3/homebrew/logs/SensusTV'
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'view.log').write_bytes(marker)
-    log, bad, root = app.unit('sendlogs', '--state 0.3,4 --signal 1,wantsSendLogs --exit-after 12', before=plant)
+    log, bad, root = app.unit('sendlogs', '--state 0.3,4 --signal 1,wantsSendLogs --exit-after 20', before=plant)
     before = root / 'HDD3/homebrew/logs/SensusTV/view.1.log'
     if not before.exists() or before.read_bytes() != marker:
         bad.append('view.1.log is not the log that was there before this run')
@@ -197,7 +197,13 @@ def logs_send():
         bad.append('the two log files were not read')
     if 'https://sensus-logs.apps.grok.bot' not in (app.pkg / 'SensusTV.exe').read_bytes().decode('latin1'):
         bad.append('the receiver address is not in the program')
-    told = 'main.qml gets logSend {"state":"sent"' in log or 'main.qml gets logSend {"state":"error"' in log
+    sent = 'main.qml gets logSend {"state":"sent"' in log
+    refused = 'приёмник ответил ' in log and 'приёмник ответил -1' not in log
+    if not sent and not refused:
+        bad.append('the send did not reach the receiver')
+    if 'приёмник ответил -1' in log or 'POST /api/logs: no answer' in log:
+        bad.append('the HTTP client returned -1 instead of an answer from the receiver')
+    told = sent or 'main.qml gets logSend {"state":"error"' in log
     if not told:
         bad.append('the page was not told how the send ended')
     return bad

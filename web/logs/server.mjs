@@ -168,8 +168,8 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/logs") {
       const ip = clientKey(req);
       if (!allow(`up:${ip}`, UPLOAD_WINDOW_MS, UPLOADS_PER_IP) || !allow("up:all", UPLOAD_WINDOW_MS, UPLOADS_GLOBAL)) {
+        try { await readBody(req, 12 + MOST * 2); } catch { /* the refusal still has to reach the car */ }
         send(res, 429, "application/json", JSON.stringify({ error: "too many" }));
-        req.destroy();
         return;
       }
       const buf = await readBody(req, 12 + MOST * 2);

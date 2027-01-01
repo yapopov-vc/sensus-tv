@@ -153,7 +153,23 @@ static void send_job(void *arg)
     logs.state = LOGS_ERROR;
     goto out;
   }
-  status = http_send(h, &s, "POST", path, "", "application/octet-stream", body, body_n);
+  /* -1 means the HTTP client got no status. Retry: the first name lookup can fail,
+   * and the host change after playback can miss the first connect. */
+  for (int attempt = 0; attempt < 3; attempt++) {
+    if (seq != logs.seq) goto out;
+    if (attempt) {
+      http_close(h);
+      Sleep(800);
+    }
+    status = http_send(h, &s, "POST", path, "", "application/octet-stream", body, body_n);
+    if (status >= 0) break;
+    LOG("[logs] send attempt %d: %s", attempt + 1, http_error(h));
+  }
+  if (status < 0) {
+    fmt(logs.err, sizeof logs.err, "связь не прошла: %s", http_error(h));
+    logs.state = LOGS_ERROR;
+    goto out;
+  }
   if (status < 200 || status > 299) {
     fmt(logs.err, sizeof logs.err, "приёмник ответил %d", status);
     logs.state = LOGS_ERROR;
