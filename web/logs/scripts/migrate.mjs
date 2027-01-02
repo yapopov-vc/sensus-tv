@@ -30,6 +30,27 @@ try {
       throw error;
     }
   }
+  const pending = await client.query(
+    "select done from receiver_ops where name = $1",
+    ["clear_log_drops"],
+  );
+  if (pending.rows[0] && pending.rows[0].done === false) {
+    await client.query("begin");
+    try {
+      const before = await client.query("select count(*)::int as n from log_drops");
+      await client.query("delete from log_drops");
+      const after = await client.query("select count(*)::int as n from log_drops");
+      await client.query(
+        "update receiver_ops set done = true, before_n = $1, after_n = $2, at = now() where name = $3 and done = false",
+        [before.rows[0]?.n || 0, after.rows[0]?.n || 0, "clear_log_drops"],
+      );
+      await client.query("commit");
+      console.log("migrate: cleared stored drops");
+    } catch (error) {
+      await client.query("rollback");
+      throw error;
+    }
+  }
 } finally {
   await client.end();
 }

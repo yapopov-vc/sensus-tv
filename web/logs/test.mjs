@@ -57,15 +57,9 @@ try {
   const counted = await fetch(`http://127.0.0.1:${port}/api/drop-count`);
   const countBody = await counted.json();
   if (counted.status !== 200 || !Number.isInteger(countBody.n) || countBody.n < 1) throw new Error("count");
+  if (Object.keys(countBody).join() !== "n") throw new Error("count shape");
   const cleared = await fetch(`http://127.0.0.1:${port}/api/drops/clear`, { method: "POST" });
-  const clearBody = await cleared.json();
-  if (cleared.status !== 200 || clearBody.cleared !== true || clearBody.after !== 0) throw new Error("clear");
-  const againCount = await fetch(`http://127.0.0.1:${port}/api/drop-count`);
-  const againBody = await againCount.json();
-  if (againCount.status !== 200 || againBody.n !== 0) throw new Error("empty");
-  const second = await fetch(`http://127.0.0.1:${port}/api/drops/clear`, { method: "POST" });
-  const secondBody = await second.json();
-  if (second.status !== 200 || secondBody.cleared !== false || secondBody.after !== 0) throw new Error("second clear");
+  if (cleared.status !== 404) throw new Error("clear still open");
   const form = await fetch(`http://127.0.0.1:${port}/`);
   const formHtml = await form.text();
   if (form.status !== 200 || !formHtml.includes('name="code"')) throw new Error("form");
