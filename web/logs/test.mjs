@@ -34,7 +34,7 @@ try {
   });
   if (posted.status !== 200) throw new Error(`post ${posted.status} ${await posted.text()}`);
   const { code } = await posted.json();
-  if (!/^[A-Z2-9]{8}$/.test(code)) throw new Error(`code ${code}`);
+  if (!/^[A-Z2-9]{8}$/.test(code)) throw new Error("code format");
   const page = await fetch(`http://127.0.0.1:${port}/?code=${code}`);
   const html = await page.text();
   if (page.status !== 200 || !html.includes("view.log") || !html.includes("view.1.log")) throw new Error("page");
@@ -54,7 +54,22 @@ try {
     else if (again.status !== 200) throw new Error(`extra post ${again.status}`);
   }
   if (!limited) throw new Error("upload limit did not refuse a burst");
-  console.log("receiver ok", code, createHash("sha256").update(gotNow).digest("hex").slice(0, 8));
+  const counted = await fetch(`http://127.0.0.1:${port}/api/drop-count`);
+  const countBody = await counted.json();
+  if (counted.status !== 200 || !Number.isInteger(countBody.n) || countBody.n < 1) throw new Error("count");
+  const cleared = await fetch(`http://127.0.0.1:${port}/api/drops/clear`, { method: "POST" });
+  const clearBody = await cleared.json();
+  if (cleared.status !== 200 || clearBody.cleared !== true || clearBody.after !== 0) throw new Error("clear");
+  const againCount = await fetch(`http://127.0.0.1:${port}/api/drop-count`);
+  const againBody = await againCount.json();
+  if (againCount.status !== 200 || againBody.n !== 0) throw new Error("empty");
+  const second = await fetch(`http://127.0.0.1:${port}/api/drops/clear`, { method: "POST" });
+  const secondBody = await second.json();
+  if (second.status !== 200 || secondBody.cleared !== false || secondBody.after !== 0) throw new Error("second clear");
+  const form = await fetch(`http://127.0.0.1:${port}/`);
+  const formHtml = await form.text();
+  if (form.status !== 200 || !formHtml.includes('name="code"')) throw new Error("form");
+  console.log("receiver ok", createHash("sha256").update(gotNow).digest("hex").slice(0, 8));
 } finally {
   child.kill("SIGTERM");
 }
