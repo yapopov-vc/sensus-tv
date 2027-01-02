@@ -6,13 +6,13 @@
   {
    "id": "0x0000009E",
    "name": "Sensus TV",
-   "version": "0.1.0-test.33",
-   "versionCode": 33,
+   "version": "0.1.0-test.34",
+   "versionCode": 34,
    "summary": "Test build for one car, not for SPAppstore.",
    "author": "Sensus TV contributors",
-   "url": "packages/0x0000009E-0.1.0-test.33.vbf",
-   "size": 846145,
-   "sha256": "cba9be05df7e6141bf134cfcf6e05b6b224f535e028a6ab048df13466f6f1f26",
+   "url": "packages/0x0000009E-0.1.0-test.34.vbf",
+   "size": 852129,
+   "sha256": "f7f5683cfa730bcd5ee4f2344c6bd64973ca29d7f1372b4716e1bde6f629348f",
    "ihu": [
     "3.2"
    ]
