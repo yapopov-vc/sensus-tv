@@ -1,0 +1,115 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://ppng.io; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Sensus TV — подключение TMDB</title>
+<style>
+  :root { color-scheme: dark; --bg: #0a111c; --raised: #172b42; --line: #333; --text: #f2f2f2; --dim: #a3a3a3; --accent: #146ca6; --bad: #e05a4f; --good: #4fbf7a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 520px; margin: 0 auto; padding: 24px 20px 48px; }
+  h1 { font-size: 26px; font-weight: 500; margin: 8px 0 4px; }
+  p.lead { color: var(--dim); margin: 0 0 24px; }
+  label { display: block; color: var(--dim); font-size: 14px; margin: 18px 0 6px; }
+  input[type=password] { width: 100%; padding: 14px; font-size: 17px; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
+  input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+  .or { text-align: center; color: var(--dim); margin: 22px 0 4px; font-size: 14px; }
+  .file { display: block; padding: 14px; border: 1px dashed var(--line); border-radius: 8px; color: var(--dim); text-align: center; cursor: pointer; }
+  .file input { display: none; }
+  button { width: 100%; margin-top: 28px; padding: 16px; font-size: 18px; color: #fff; background: var(--accent); border: 0; border-radius: 8px; }
+  button:disabled { opacity: .5; }
+  #status { margin-top: 18px; min-height: 1.5em; }
+  #status.bad { color: var(--bad); } #status.good { color: var(--good); }
+  .note { color: var(--dim); font-size: 13px; margin-top: 28px; border-top: 1px solid var(--line); padding-top: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <small>SENSUS TV &nbsp; / &nbsp; МЕДИАТЕКА</small>
+  <h1>Подключить TMDB</h1>
+  <p class="lead">Постеры, описания и оценки фильмов и сериалов</p>
+  <form id="form" autocomplete="off">
+    <label for="token">API Read Access Token · v4</label>
+    <input id="token" type="password" autocomplete="off" placeholder="eyJ…" spellcheck="false" maxlength="514" required>
+    <button id="send" type="submit" disabled>Передать в Sensus TV</button>
+  </form>
+  <div id="status" role="status"></div>
+  <p class="note">Токен шифруется на телефоне. Через <span id="relay"></span> передаётся зашифрованное сообщение. После подтверждения в автомобиле токен хранится в файле приложения без шифрования. Для поиска TMDB получает названия, тип и год видео.</p>
+</main>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+
+function b64urlToBytes(s) {
+  s = s.replace(/-/g, '+').replace(/_/g, '/');
+  while (s.length % 4) s += '=';
+  return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+}
+
+function session() {
+  const parts = decodeURIComponent(location.hash.slice(1)).split('.');
+  if (parts.length < 2 || !/^[a-z0-9-]{8,64}$/.test(parts[0])) return null;
+  const key = b64urlToBytes(parts[1]);
+  if (key.length !== 32) return null;
+  let relay = 'https://ppng.io';
+  if (parts[2]) {
+    relay = new TextDecoder().decode(b64urlToBytes(parts[2]));
+    if (!/^https:\/\/[^/?#]+(\/[^?#]*)?$/.test(relay)) return null;
+  }
+  return { name: parts[0], key, relay: relay.replace(/\/$/, '') };
+}
+
+function status(text, kind) {
+  $('status').textContent = text;
+  $('status').className = kind || '';
+}
+
+async function encrypt(keyBytes, text) {
+  const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(text)));
+  const out = new Uint8Array(iv.length + ct.length);
+  out.set(iv, 0);
+  out.set(ct, iv.length);
+  return out;
+}
+
+let s;
+try { s = session(); } catch (_) { s = null; }
+history.replaceState(null, '', location.pathname);
+$('relay').textContent = 'ppng.io';
+if (s && s.relay === 'https://ppng.io' && crypto.subtle) {
+  $('send').disabled = false;
+} else {
+  s = null;
+  status('Откройте новый QR-код из настроек Sensus TV.', 'bad');
+}
+$('form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!s || $('send').disabled) return;
+  const token = $('token').value.trim();
+  if (!/^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token) || token.length > 512)
+    return status('Нужен длинный API Read Access Token v4 из настроек TMDB.', 'bad');
+  $('send').disabled = true;
+  status('Передаю в автомобиль…');
+  try {
+    const body = await encrypt(s.key, 'TMDB1:' + token);
+    $('token').value = '';
+    const res = await fetch(s.relay + '/' + encodeURIComponent(s.name), {
+      method:'POST', body, credentials:'omit', redirect:'error',
+      headers:{'Content-Type':'application/octet-stream'}
+    });
+    if (!res.ok) throw Error();
+    s = null;
+    status('Подтвердите сохранение на экране автомобиля.', 'good');
+  } catch (_) {
+    status('Не удалось передать. Проверьте связь и откройте новый QR-код.', 'bad');
+  }
+});
+</script>
+</body>
+</html>
