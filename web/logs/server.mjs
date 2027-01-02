@@ -127,6 +127,24 @@ async function dropCount() {
   return rows[0]?.n || 0;
 }
 
+async function clearDropsOnce() {
+  const before = await dropCount();
+  const pending = await sql(
+    "select done from receiver_ops where name = $1",
+    ["clear_log_drops"],
+  );
+  if (pending[0] && pending[0].done === false) {
+    await sql("delete from log_drops");
+    const after = await dropCount();
+    await sql(
+      "update receiver_ops set done = true, before_n = $1, after_n = $2, at = now() where name = $3 and done = false",
+      [before, after, "clear_log_drops"],
+    );
+    return { cleared: true, before, after };
+  }
+  return { cleared: false, before, after: before };
+}
+
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url || "/", "http://receiver");
@@ -212,6 +230,16 @@ const server = createServer(async (req, res) => {
         return;
       }
       send(res, 200, "application/json", JSON.stringify({ n: await dropCount() }));
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/drops/clear") {
+      if (!allow(`clear:${clientKey(req)}`, LOOKUP_WINDOW_MS, LOOKUPS_PER_IP)) {
+        try { await readBody(req, 1024); } catch { /* the refusal still has to be readable */ }
+        send(res, 429, "application/json", JSON.stringify({ error: "too many" }));
+        return;
+      }
+      try { await readBody(req, 1024); } catch { /* an empty body is enough */ }
+      send(res, 200, "application/json", JSON.stringify(await clearDropsOnce()));
       return;
     }
     send(res, 404, "text/plain; charset=utf-8", "not found");
