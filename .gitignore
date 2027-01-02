@@ -3,3 +3,5 @@ preview/usb-stick/SensusTV/demo-epg.xml
 node_modules/
 
 ihu/qml/
+web/logs/.pglite/
+web/logs/node_modules/
